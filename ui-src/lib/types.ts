@@ -5,6 +5,21 @@
  * `name` still carries the file extension.
  */
 
+/**
+ * One recorded audio stream inside a clip file.
+ *
+ * `index` is the stream's position among the file's audio streams, which is
+ * what both `/api/clips/{slug}/audio/{index}` and the editor's `audioStream`
+ * are keyed by. `title` is whatever the recorder tagged it with and is usually
+ * empty, so anything user-facing needs a "Track {n}" fallback.
+ */
+export interface ClipAudioTrack {
+  index: number;
+  title: string;
+  language: string;
+  channels: number;
+}
+
 export interface Clip {
   slug: string;
   /** The filename, extension included. Use clipTitle() for display. */
@@ -21,7 +36,7 @@ export interface Clip {
   vcodec: string | null;
   /** The H.264 preview used when this window cannot play the clip's codec. */
   preview?: 'none' | 'working' | 'ready';
-  audio_tracks?: Array<{index: number; title: string; language: string; channels: number}>;
+  audio_tracks?: ClipAudioTrack[];
   /** Set when ffprobe could not read the file. The clip is left on disk. */
   unreadable: boolean;
   unreadable_reason: string;

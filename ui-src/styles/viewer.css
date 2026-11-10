@@ -698,6 +698,112 @@ kbd {
   }
 }
 
+/* ── audio tracks ───────────────────────────────────────────────── */
+
+/* Anchored to the button by a fixed position rather than nested under it: the
+   same button appears in the player bar and in the expanded overlay, and one
+   of those is inside a stage with its own stacking and overflow. Width is
+   mirrored by TRACK_MENU_WIDTH in Viewer.tsx, which keeps it off both edges. */
+.track-menu {
+  position: fixed;
+  z-index: 80;
+  width: 230px;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--spacing-2);
+  border-radius: var(--radius-element);
+  background: var(--color-background-popover);
+  box-shadow: var(--shadow-high);
+  animation: track-menu-in var(--duration-fast) var(--ease-standard);
+}
+
+/* Its own keyframes rather than ctx-in: that one animates transform, which
+   would drop the translate that anchors this panel over its button. */
+@keyframes track-menu-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -100%) scale(0.94);
+  }
+}
+
+.track-menu-head {
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-text-secondary);
+}
+
+.track-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding: 7px 6px;
+  border: none;
+  border-radius: var(--radius-inner);
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.track-menu-row:hover:not(:disabled) {
+  background: var(--color-overlay-hover);
+}
+
+.track-menu-row:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.track-menu-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--color-text-disabled);
+  border-radius: 5px;
+  color: var(--color-on-accent);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.track-menu-box[data-on] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.track-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-menu-meta {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.track-menu-hint {
+  margin: 4px 0 0;
+  padding: 0 6px 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--color-text-secondary);
+}
+
 /* ── trim ───────────────────────────────────────────────────────── */
 
 .trim-modal {

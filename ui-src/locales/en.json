@@ -353,6 +353,14 @@
     "errSaveFrame": "Could not save the frame",
     "muteHint": "Mute (M)",
     "unmuteHint": "Unmute (M)",
+    "audioTracks": "Audio tracks",
+    "audioTracksHint": "Every recorded source plays at once. Turn one off if you hear it twice, or to silence your own microphone.",
+    "audioTracksPreparing": "Preparing the other tracks, they will join in a moment.",
+    "audioTrackChannels": {
+      "one": "{count} channel",
+      "other": "{count} channels"
+    },
+    "audioTrackUnavailable": "Unavailable",
     "expand": "Fill the window",
     "shrink": "Back to normal size",
     "expandHint": "Fill the window (F, or double-click)",

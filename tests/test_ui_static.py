@@ -123,6 +123,7 @@ class UISourcePresenceTests(unittest.TestCase):
             "Danger zone",
             "Loops the selection",
             "not being reported right now",
+            "Every recorded source plays at once",
         ):
             self.assertIn(phrase, bundle, f"the bundle is stale: {phrase!r} is missing")
 
@@ -264,6 +265,67 @@ class PlatformWorkaroundTests(unittest.TestCase):
         clipboard = (UI_SRC / "lib" / "clipboard.ts").read_text()
         self.assertIn("pywebview", clipboard)
         self.assertIn("execCommand", clipboard)
+
+
+class MultiTrackAudioTests(unittest.TestCase):
+    """Hearing every recorded source in the viewer, not only the first.
+
+    A <video> element plays a file's default audio track and nothing else:
+    HTMLMediaElement.audioTracks is unimplemented in the Chromium and WebKit
+    builds Vice runs in. A clip recorded with `recording.audio_tracks` holds
+    one stream per source, so every source but one was inaudible outside the
+    editor. The viewer now plays the rest through the daemon's per-stream
+    endpoint, the same one the editor's detached lanes use.
+    """
+
+    def setUp(self) -> None:
+        self.tracks = (UI_SRC / "lib" / "audioTracks.ts").read_text()
+        self.viewer = (UI_SRC / "components" / "Viewer.tsx").read_text()
+
+    def test_extra_streams_come_from_the_per_stream_endpoint(self) -> None:
+        self.assertIn("/api/clips/", self.tracks)
+        self.assertIn("/audio/", self.tracks)
+        # A slug is a filename, so it is encoded like every other one (#138).
+        self.assertIn("encodeURIComponent(slug)", self.tracks)
+        self.assertIn("useClipAudio", self.viewer)
+
+    def test_the_endpoint_is_asked_for_the_current_revision(self) -> None:
+        """Without the revision a trimmed clip keeps the audio it had before
+        it was trimmed, because the daemon caches the preview per revision."""
+        self.assertIn("videoUrl", self.tracks)
+        self.assertIn("revision", self.tracks)
+
+    def test_the_first_stream_stays_on_the_video_element(self) -> None:
+        """It needs no transcode and cannot drift. Routing it through an audio
+        element too would make every single-source clip wait for ffmpeg."""
+        self.assertIn("track.index > 0", self.tracks)
+
+    def test_silencing_the_first_stream_mutes_the_video_itself(self) -> None:
+        # It is the one stream no element in the pool is carrying, so nothing
+        # else can turn it off, and a mix-first clip would play twice.
+        self.assertIn("multiTrack && !audio.on(0)", self.viewer)
+
+    def test_extra_streams_follow_the_video_clock(self) -> None:
+        for token in ("PLAY_DRIFT", "IDLE_DRIFT", "video.currentTime"):
+            self.assertIn(token, self.tracks)
+
+    def test_the_picture_is_never_held_back_for_audio(self) -> None:
+        """The daemon builds each preview on first request, so waiting for one
+        would put a spinner over the first watch of every multi-source clip.
+        A stream joins, seeked to where playback has reached, once it is ready.
+        """
+        self.assertNotIn("video.pause()", self.tracks)
+
+    def test_the_choice_is_remembered_like_the_volume_is(self) -> None:
+        self.assertIn("localStorage", self.tracks)
+        self.assertIn("vice-audio-tracks-off", self.tracks)
+
+    def test_the_track_menu_is_offered_and_explained(self) -> None:
+        copy = english_copy()["viewer"]
+        for key in ("audioTracks", "audioTracksHint", "audioTrackUnavailable"):
+            self.assertIn(key, copy, f"viewer.{key} is missing")
+        self.assertIn("twice", copy["audioTracksHint"])
+        self.assertIn("AudioTrackMenu", self.viewer)
 
 
 class EffectsProbeTests(unittest.TestCase):
