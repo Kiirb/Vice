@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {api} from '../lib/api';
+import {useClipAudio, type ClipAudio} from '../lib/audioTracks';
 import {useEscape} from '../lib/escape';
 import {DEFAULT_MARK_COLOR, MARK_COLORS} from '../lib/palette';
 import {useExitTransition} from '../lib/exit';
@@ -14,7 +15,7 @@ import {
   videoFailureMessage,
 } from '../lib/playback';
 import {clipTitle, imageTitle, type Clip, type Highlight} from '../lib/types';
-import {IconClose, IconExpand} from './Icons';
+import {IconCheck, IconClose, IconExpand} from './Icons';
 import {ContextMenu} from './ContextMenu';
 import {usePlaylistToggleItems} from '../state/playlistItems';
 import {GameTagModal} from './GameTagModal';
@@ -153,6 +154,10 @@ export function Viewer(props: ViewerProps) {
   const index = clip ? clips.findIndex(c => c.slug === clip.slug) : -1;
   const open = props.clip !== null;
 
+  // The clip's other recorded sources, which the video element cannot play.
+  const audio = useClipAudio(videoRef, clip, {active: open, volume, muted});
+  const multiTrack = audio.tracks.length > 1;
+
   // Attach the source only when it actually changes. Stepping back to the clip
   // already loaded must not reload it, because a fresh load is what counts as
   // a view.
@@ -212,11 +217,14 @@ export function Viewer(props: ViewerProps) {
   // Applied on every render rather than only on change: attaching a new source
   // resets the element's own volume, so a clip stepped to at 20% would come
   // back at full blast.
+  //
+  // Stream 0 comes out of this element, so switching it off in the track menu
+  // is a mute of the element itself rather than of anything in the pool.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     video.volume = volume;
-    video.muted = muted;
+    video.muted = muted || (multiTrack && !audio.on(0));
   });
 
   // Expanding is a layout change inside the Vice window, not the Fullscreen
@@ -665,6 +673,7 @@ export function Viewer(props: ViewerProps) {
                   onChange={applyVolume}
                   onToggleMute={toggleMuted}
                 />
+                {multiTrack ? <AudioTrackMenu audio={audio} /> : null}
                 <button
                   type="button"
                   className="player-btn"
@@ -860,6 +869,7 @@ export function Viewer(props: ViewerProps) {
 
         <PlayerBar
           clip={clip}
+          audio={multiTrack ? audio : null}
           paused={paused}
           current={position.current}
           duration={duration}
@@ -915,6 +925,7 @@ export function Viewer(props: ViewerProps) {
  */
 function PlayerBar({
   clip,
+  audio,
   paused,
   current,
   duration,
@@ -932,6 +943,8 @@ function PlayerBar({
   onClose,
 }: {
   clip: Clip;
+  /** Null unless the clip carries more than one recorded source. */
+  audio: ClipAudio | null;
   paused: boolean;
   current: number;
   duration: number;
@@ -990,6 +1003,7 @@ function PlayerBar({
           onChange={onVolume}
           onToggleMute={onToggleMute}
         />
+        {audio ? <AudioTrackMenu audio={audio} /> : null}
       </div>
 
       <div className="player-extra">
@@ -1102,6 +1116,99 @@ function VolumeControl({
     </div>
   );
 }
+
+/**
+ * Which of a clip's recorded sources are audible.
+ *
+ * Only rendered when there is more than one, which is the only time there is
+ * anything to decide. Everything is on by default, because hearing the clip as
+ * it was recorded is the point. Turning one off covers the two cases where all
+ * of them is wrong: a clip whose first track is already a mix of every source
+ * (`audio_tracks_mix_first`), which would otherwise play everything twice, and
+ * not wanting to hear your own microphone back.
+ */
+function AudioTrackMenu({audio}: {audio: ClipAudio}) {
+  const [at, setAt] = useState<{x: number; y: number} | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!at) return;
+    const dismiss = (e: Event) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      setAt(null);
+    };
+    // Deferred a frame: the click that opened this panel is still travelling.
+    const id = window.setTimeout(() => document.addEventListener('pointerdown', dismiss, true), 0);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener('pointerdown', dismiss, true);
+    };
+  }, [at]);
+
+  const openAt = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    // Kept clear of both window edges, since the button sits near the right in
+    // the bar and near the middle in the expanded overlay.
+    const half = TRACK_MENU_WIDTH / 2 + 8;
+    const x = Math.min(Math.max(rect.left + rect.width / 2, half), window.innerWidth - half);
+    setAt(current => (current ? null : {x, y: rect.top - 10}));
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="player-btn"
+        onClick={openAt}
+        aria-pressed={at !== null}
+        aria-haspopup="menu"
+        title={t('viewer.audioTracksHint')}
+        aria-label={t('viewer.audioTracks')}>
+        <TracksGlyph />
+      </button>
+
+      {at ? (
+        <div className="track-menu" ref={ref} style={{left: at.x, top: at.y}} role="menu">
+          <p className="track-menu-head">{t('viewer.audioTracks')}</p>
+          {audio.tracks.map(track => {
+            const failed = audio.failed.has(track.index);
+            const on = audio.on(track.index) && !failed;
+            return (
+              <button
+                key={track.index}
+                type="button"
+                className="track-menu-row"
+                role="menuitemcheckbox"
+                aria-checked={on}
+                disabled={failed}
+                onClick={() => audio.toggle(track.index)}>
+                <span className="track-check" data-on={on || undefined}>
+                  {on ? <IconCheck size={12} /> : null}
+                </span>
+                <span className="track-menu-label">
+                  {track.title || t('audioTracks.trackLabel', {n: track.index + 1})}
+                </span>
+                <span className="track-menu-meta mono">
+                  {failed
+                    ? t('viewer.audioTrackUnavailable')
+                    : track.channels
+                      ? t('viewer.audioTrackChannels', {count: track.channels})
+                      : ''}
+                </span>
+              </button>
+            );
+          })}
+          <p className="track-menu-hint">
+            {audio.waiting ? t('viewer.audioTracksPreparing') : t('viewer.audioTracksHint')}
+          </p>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Kept in step with .track-menu in viewer.css, which the clamp above reads. */
+const TRACK_MENU_WIDTH = 230;
 
 function ColorPicker({
   at,
@@ -1222,5 +1329,14 @@ const ShareGlyph = () => (
     <circle cx="6" cy="12" r="3" />
     <circle cx="18" cy="19" r="3" />
     <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+  </svg>
+);
+/* Stacked lanes, the same shape the editor's timeline reads as tracks. */
+const TracksGlyph = () => (
+  <svg {...stroke} width={15} height={15} strokeWidth={2}>
+    <path d="M3 7h18M3 12h18M3 17h18" />
+    <circle cx="8" cy="7" r="1.8" fill="currentColor" stroke="none" />
+    <circle cx="15" cy="12" r="1.8" fill="currentColor" stroke="none" />
+    <circle cx="10" cy="17" r="1.8" fill="currentColor" stroke="none" />
   </svg>
 );

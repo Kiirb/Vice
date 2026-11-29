@@ -100,8 +100,12 @@ export const api = {
       `/api/clips/${enc(slug)}/discord`,
     ),
   /** With `copy` the selection becomes a new clip and the original is kept. */
-  trimClip: (slug: string, start: number, end: number, copy = false) =>
-    post<{slug: string; copy?: boolean}>(`/api/clips/${enc(slug)}/trim`, {start, end, copy}),
+  /**
+   * `audio` lists the recorded streams to keep, by index. Leave it out to keep
+   * every one, which is what the daemon does for a client that never sends it.
+   */
+  trimClip: (slug: string, start: number, end: number, copy = false, audio?: number[]) =>
+    post<{slug: string; copy?: boolean}>(`/api/clips/${enc(slug)}/trim`, {start, end, copy, audio}),
   markViewed: (slug: string) => post<{ok?: boolean; views: number}>(`/api/clips/${enc(slug)}/view`),
   /** Save the frame at `time` as a screenshot. Also puts it on the clipboard. */
   saveFrame: (slug: string, time: number) =>

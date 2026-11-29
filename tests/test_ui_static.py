@@ -123,6 +123,8 @@ class UISourcePresenceTests(unittest.TestCase):
             "Danger zone",
             "Loops the selection",
             "not being reported right now",
+            "Every recorded source plays at once",
+            "leave it out of the saved clip",
         ):
             self.assertIn(phrase, bundle, f"the bundle is stale: {phrase!r} is missing")
 
@@ -264,6 +266,114 @@ class PlatformWorkaroundTests(unittest.TestCase):
         clipboard = (UI_SRC / "lib" / "clipboard.ts").read_text()
         self.assertIn("pywebview", clipboard)
         self.assertIn("execCommand", clipboard)
+
+
+class MultiTrackAudioTests(unittest.TestCase):
+    """Hearing every recorded source in the viewer, not only the first.
+
+    A <video> element plays a file's default audio track and nothing else:
+    HTMLMediaElement.audioTracks is unimplemented in the Chromium and WebKit
+    builds Vice runs in. A clip recorded with `recording.audio_tracks` holds
+    one stream per source, so every source but one was inaudible outside the
+    editor. The viewer now plays the rest through the daemon's per-stream
+    endpoint, the same one the editor's detached lanes use.
+    """
+
+    def setUp(self) -> None:
+        self.tracks = (UI_SRC / "lib" / "audioTracks.ts").read_text()
+        self.viewer = (UI_SRC / "components" / "Viewer.tsx").read_text()
+
+    def test_extra_streams_come_from_the_per_stream_endpoint(self) -> None:
+        self.assertIn("/api/clips/", self.tracks)
+        self.assertIn("/audio/", self.tracks)
+        # A slug is a filename, so it is encoded like every other one (#138).
+        self.assertIn("encodeURIComponent(slug)", self.tracks)
+        self.assertIn("useClipAudio", self.viewer)
+
+    def test_the_endpoint_is_asked_for_the_current_revision(self) -> None:
+        """Without the revision a trimmed clip keeps the audio it had before
+        it was trimmed, because the daemon caches the preview per revision."""
+        self.assertIn("videoUrl", self.tracks)
+        self.assertIn("revision", self.tracks)
+
+    def test_the_first_stream_stays_on_the_video_element(self) -> None:
+        """It needs no transcode and cannot drift. Routing it through an audio
+        element too would make every single-source clip wait for ffmpeg."""
+        self.assertIn("track.index > 0", self.tracks)
+
+    def test_silencing_the_first_stream_mutes_the_video_itself(self) -> None:
+        # It is the one stream no element in the pool is carrying, so nothing
+        # else can turn it off, and a mix-first clip would play twice.
+        self.assertIn("multiTrack && !audio.on(0)", self.viewer)
+
+    def test_extra_streams_follow_the_video_clock(self) -> None:
+        for token in ("PLAY_DRIFT", "IDLE_DRIFT", "video.currentTime"):
+            self.assertIn(token, self.tracks)
+
+    def test_the_picture_is_never_held_back_for_audio(self) -> None:
+        """The daemon builds each preview on first request, so waiting for one
+        would put a spinner over the first watch of every multi-source clip.
+        A stream joins, seeked to where playback has reached, once it is ready.
+        """
+        self.assertNotIn("video.pause()", self.tracks)
+
+    def test_the_choice_is_remembered_like_the_volume_is(self) -> None:
+        self.assertIn("localStorage", self.tracks)
+        self.assertIn("vice-audio-tracks-off", self.tracks)
+
+    def test_the_track_menu_is_offered_and_explained(self) -> None:
+        copy = english_copy()["viewer"]
+        for key in ("audioTracks", "audioTracksHint", "audioTrackUnavailable"):
+            self.assertIn(key, copy, f"viewer.{key} is missing")
+        self.assertIn("twice", copy["audioTracksHint"])
+        self.assertIn("AudioTrackMenu", self.viewer)
+
+
+class TrimAudioTests(unittest.TestCase):
+    """Choosing which recorded sources a trimmed clip keeps.
+
+    The daemon side is covered by tests/test_audio_tracks.py, which cuts a real
+    file. These hold the client to the contract that keeps old behaviour
+    intact: nothing is sent unless something is left out.
+    """
+
+    def setUp(self) -> None:
+        self.trim = (UI_SRC / "components" / "TrimModal.tsx").read_text()
+        self.api = (UI_SRC / "lib" / "api.ts").read_text()
+
+    def test_the_choice_reaches_the_trim_endpoint(self) -> None:
+        self.assertIn("audio?: number[]", self.api)
+        self.assertIn("{start, end, copy, audio}", self.api)
+        self.assertIn("copy, audio)", self.trim)
+
+    def test_an_untouched_list_sends_nothing(self) -> None:
+        # Absent means "keep every track" to the daemon, which is what every
+        # trim did before this existed.
+        self.assertIn("droppingTracks ?", self.trim)
+        self.assertIn(": undefined", self.trim)
+
+    def test_every_track_is_kept_until_the_user_says_otherwise(self) -> None:
+        self.assertIn("setKeep((clip.audio_tracks ?? []).map(track => track.index))", self.trim)
+
+    def test_the_preview_plays_what_will_be_kept(self) -> None:
+        self.assertIn("useExtraAudio", self.trim)
+        self.assertIn("enabled: keep", self.trim)
+        # Stream 0 is the element's own audio, so leaving it out mutes the
+        # element, and the user's mute is held aside rather than lost.
+        self.assertIn("heldMuted", self.trim)
+
+    def test_replacing_says_what_else_is_lost(self) -> None:
+        copy = english_copy()["trim"]
+        self.assertIn("audio track", copy["replaceWarningTracks"])
+        self.assertIn("replaceWarningTracks", self.trim)
+        self.assertIn("no sound", copy["audioNone"])
+
+    def test_the_viewer_keeps_its_own_remembered_choice(self) -> None:
+        """The trim window's list is what lands on disk, the viewer's is what
+        you want to hear. Sharing one would let a listening preference cut a
+        track out of a saved clip."""
+        self.assertNotIn("useClipAudio", self.trim)
+        self.assertNotIn("vice-audio-tracks-off", self.trim)
 
 
 class EffectsProbeTests(unittest.TestCase):

@@ -701,6 +701,49 @@ async def _xdg_open(target: Path) -> None:
                     complaint or "no output")
 
 
+def _requested_audio(value, streams: int) -> Optional[tuple[int, ...]]:
+    """The audio streams a trim was asked to keep, or None for all of them.
+
+    Absent and a list naming every stream both mean "keep everything", so a
+    client that has never heard of this sends exactly what it always did and
+    gets exactly the file it always got. An empty list is a real answer: a
+    clip with its sound taken out.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(
+        isinstance(i, int) and not isinstance(i, bool) for i in value
+    ):
+        raise ValueError("audio must be a list of track numbers")
+    keep = tuple(sorted(set(value)))
+    if any(i < 0 or i >= streams for i in keep):
+        raise ValueError("that audio track is not in this clip")
+    return None if len(keep) == streams else keep
+
+
+def _drop_audio_args(keep: Optional[tuple[int, ...]], streams: int) -> list[str]:
+    """ffmpeg arguments that leave only *keep* of the clip's audio streams.
+
+    Negative maps after KEEP_ALL_STREAMS rather than one positive map per kept
+    stream, so everything else that mapping carries stays exactly as it is and
+    the kept tracks stay in their recorded order.
+    """
+    if keep is None:
+        return []
+    if not keep:
+        return ["-map", "-0:a"]
+    args: list[str] = []
+    for index in range(streams):
+        if index not in keep:
+            args += ["-map", f"-0:a:{index}"]
+    # Only the first recorded track is flagged default, and a player plays the
+    # default. Current muxers promote one when none is left; older ones leave
+    # the file with no default track at all.
+    if 0 not in keep:
+        args += ["-disposition:a:0", "default"]
+    return args
+
+
 async def _trim_result_problem(path: Path) -> str:
     """Why the trimmed *path* would not play in the app window, or "" when it
     will.
@@ -2105,15 +2148,26 @@ class ShareServer:
         if end <= start:
             return web.json_response({"ok": False, "error": "end must be after start"})
 
+        meta = await self._get_meta(slug, path)
+        streams = int(meta.get("audio_streams", 0) or 0)
+        # Which recorded sources the trimmed file keeps, by stream index. A
+        # browser only ever plays the first, so this is the one place a user
+        # can leave out a microphone or a mix they do not want on the clip.
+        try:
+            keep_audio = _requested_audio(body.get("audio"), streams)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)})
+
         ext = path.suffix.lstrip(".") or "mp4"
         tmp = path.with_suffix(f".trimming.{ext}")
         faststart = ["-movflags", "+faststart"] if ext == "mp4" else []
-        source_codec = (await self._get_meta(slug, path)).get("vcodec", "")
+        source_codec = meta.get("vcodec", "")
+        drop_audio = _drop_audio_args(keep_audio, streams)
 
         def _trim_cmd(encoder: Optional[str], bitrate: Optional[int] = None) -> list[str]:
             """Stream copy when *encoder* is None, otherwise re-encode the video
-            with it. Audio is copied either way, so every recorded track
-            survives at its original quality.
+            with it. Audio is copied either way, so every recorded track that
+            is kept survives at its original quality.
 
             A re-encode starts the video exactly on the in-point, but copied
             audio still reaches back to the keyframe before it, as packets
@@ -2133,6 +2187,7 @@ class ShareServer:
                 "-ss", str(start), "-i", str(path), *drop_lead_in,
                 "-t",  str(end - start),
                 *KEEP_ALL_STREAMS,
+                *drop_audio,
                 *out,
                 *faststart,
                 "-y",  str(tmp),
@@ -2189,6 +2244,21 @@ class ShareServer:
             tmp.unlink(missing_ok=True)
             return web.json_response(
                 {"ok": False, "error": err or problem or "trim failed"})
+
+        # The same rule for the sound: a file that kept the wrong tracks must
+        # not replace a recording. A probe that cannot answer keeps the result,
+        # as _trim_result_problem does, rather than failing on a guess.
+        if keep_audio is not None:
+            trimmed = await probe_media(tmp)
+            kept = trimmed.get("audio_streams") if trimmed else None
+            if kept is not None and kept != len(keep_audio):
+                tmp.unlink(missing_ok=True)
+                log.warning("Trim of %s kept %d audio tracks instead of %d",
+                            path.name, kept, len(keep_audio))
+                return web.json_response({
+                    "ok": False,
+                    "error": f"the trimmed clip has {kept} audio tracks instead of {len(keep_audio)}",
+                })
 
         kept_keys = keystore.load_sidecar(slug)
         if as_copy:
