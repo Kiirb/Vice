@@ -15,7 +15,7 @@ import {
   videoFailureMessage,
 } from '../lib/playback';
 import {clipTitle, imageTitle, type Clip, type Highlight} from '../lib/types';
-import {IconClose, IconExpand} from './Icons';
+import {IconCheck, IconClose, IconExpand} from './Icons';
 import {ContextMenu} from './ContextMenu';
 import {usePlaylistToggleItems} from '../state/playlistItems';
 import {GameTagModal} from './GameTagModal';
@@ -1182,8 +1182,8 @@ function AudioTrackMenu({audio}: {audio: ClipAudio}) {
                 aria-checked={on}
                 disabled={failed}
                 onClick={() => audio.toggle(track.index)}>
-                <span className="track-menu-box" data-on={on || undefined}>
-                  {on ? <CheckGlyph /> : null}
+                <span className="track-check" data-on={on || undefined}>
+                  {on ? <IconCheck size={12} /> : null}
                 </span>
                 <span className="track-menu-label">
                   {track.title || t('audioTracks.trackLabel', {n: track.index + 1})}
@@ -1338,10 +1338,5 @@ const TracksGlyph = () => (
     <circle cx="8" cy="7" r="1.8" fill="currentColor" stroke="none" />
     <circle cx="15" cy="12" r="1.8" fill="currentColor" stroke="none" />
     <circle cx="10" cy="17" r="1.8" fill="currentColor" stroke="none" />
-  </svg>
-);
-const CheckGlyph = () => (
-  <svg {...stroke} width={12} height={12} strokeWidth={3}>
-    <path d="m5 12.5 4.5 4.5L19 7" />
   </svg>
 );

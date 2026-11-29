@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 
 import {api} from '../lib/api';
+import {useExtraAudio} from '../lib/audioTracks';
 import {useEscape} from '../lib/escape';
 import {formatDuration} from '../lib/format';
 import {
@@ -12,7 +13,7 @@ import {
   videoFailureMessage,
 } from '../lib/playback';
 import {clipTitle, type Clip, type Highlight} from '../lib/types';
-import {IconClose} from './Icons';
+import {IconCheck, IconClose} from './Icons';
 import {InlineRename} from './InlineRename';
 import {t} from '../lib/i18n';
 
@@ -74,6 +75,45 @@ export function TrimModal({
   const [confirmReplace, setConfirmReplace] = useState(false);
   const failed = useVideoFailure(videoRef, clip !== null);
 
+  // Which recorded sources the cut keeps, by stream index. Everything to start
+  // with, so saving without touching it gives the same file it always did.
+  // Kept apart from the viewer's remembered listening choice on purpose: that
+  // one is about what you want to hear, this one is what lands on disk.
+  const tracks = clip?.audio_tracks ?? [];
+  const multiTrack = tracks.length > 1;
+  const [keep, setKeep] = useState<number[]>([]);
+  const droppingTracks = multiTrack && keep.length !== tracks.length;
+  const firstKept = !multiTrack || keep.includes(0);
+
+  // Stream 0 is the video element's own audio, so leaving it out mutes the
+  // element. The user's own mute is held aside meanwhile and handed back when
+  // it is kept again, and in the meantime it governs the tracks still playing.
+  const heldMuted = useRef(false);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (firstKept) {
+      video.muted = heldMuted.current;
+      return;
+    }
+    heldMuted.current = video.muted;
+    video.muted = true;
+  }, [firstKept]);
+
+  // The preview plays what will be kept, so the choice can be heard before it
+  // is made permanent.
+  const extra = useExtraAudio(videoRef, clip, {
+    active: clip !== null,
+    enabled: keep,
+    level: () => {
+      const video = videoRef.current;
+      return {
+        volume: video?.volume ?? 1,
+        muted: firstKept ? video?.muted ?? false : heldMuted.current,
+      };
+    },
+  });
+
   // Preview state is read inside a media event handler, so it needs a ref as
   // well: the listener would otherwise close over whatever it was at mount.
   const previewingRef = useRef(false);
@@ -105,6 +145,7 @@ export function TrimModal({
     setPreparing(clipNeedsProxy(clip));
     setPendingName(null);
     setConfirmReplace(false);
+    setKeep((clip.audio_tracks ?? []).map(track => track.index));
     video.src = playbackUrl(clip);
     video.load();
     return () => {
@@ -193,7 +234,10 @@ export function TrimModal({
     setError(null);
     setConfirmReplace(false);
     try {
-      const result = await api.trimClip(slug, selection.start, selection.end, copy);
+      // Only sent when something is left out, so an untouched list asks the
+      // daemon for exactly what it did before this existed.
+      const audio = droppingTracks ? [...keep].sort((a, b) => a - b) : undefined;
+      const result = await api.trimClip(slug, selection.start, selection.end, copy, audio);
       const name = pendingName && pendingName !== clipTitle(clip) ? pendingName : null;
       setPendingName(null);
       // A name typed while saving a copy belongs to the copy: the original is
@@ -209,6 +253,13 @@ export function TrimModal({
     } finally {
       onBusy(slug, false);
     }
+  };
+
+  const toggleKeep = (index: number) => {
+    setConfirmReplace(false);
+    setKeep(current =>
+      current.includes(index) ? current.filter(i => i !== index) : [...current, index],
+    );
   };
 
   const pct = (seconds: number) => (total ? (seconds / total) * 100 : 0);
@@ -282,6 +333,14 @@ export function TrimModal({
               }}
               onCanPlay={() => setPreparing(false)}
               onError={() => setPreparing(false)}
+              onVolumeChange={e => {
+                const video = e.currentTarget;
+                if (firstKept || video.muted) return;
+                // Track 1 is being left out, so this element stays silent. A
+                // click on its mute button is about the tracks still playing.
+                heldMuted.current = !heldMuted.current;
+                video.muted = true;
+              }}
             />
             {preparing ? (
               <div className="video-overlay">
@@ -356,6 +415,38 @@ export function TrimModal({
             <span>start {timecode(selection.start)}</span>
             <span>end {timecode(selection.end)}</span>
           </div>
+
+          {multiTrack ? (
+            <div className="trim-audio" role="group" aria-label={t('trim.audioKeep')}>
+              <span className="trim-audio-label">{t('trim.audioKeep')}</span>
+              <div className="trim-audio-tracks">
+                {tracks.map(track => {
+                  const kept = keep.includes(track.index);
+                  const unavailable = extra.failed.has(track.index);
+                  return (
+                    <button
+                      key={track.index}
+                      type="button"
+                      className="trim-audio-track"
+                      aria-pressed={kept}
+                      disabled={busy}
+                      title={unavailable ? t('trim.audioUnplayable') : undefined}
+                      onClick={() => toggleKeep(track.index)}>
+                      <span className="track-check" data-on={kept || undefined}>
+                        {kept ? <IconCheck size={12} /> : null}
+                      </span>
+                      <span className="trim-audio-name">
+                        {track.title || t('audioTracks.trackLabel', {n: track.index + 1})}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="trim-audio-hint" data-warning={!keep.length || undefined}>
+                {keep.length ? t('trim.audioKeepHint') : t('trim.audioNone')}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div className="modal-foot trim-foot">
@@ -380,7 +471,10 @@ export function TrimModal({
                 <span className="trim-progress" role="progressbar" aria-label={t('trim.working')} />
               </>
             ) : (
-              (error ?? (confirmReplace ? t('trim.replaceWarning') : t('trim.loopHelp')))
+              (error ??
+                (confirmReplace
+                  ? t(droppingTracks ? 'trim.replaceWarningTracks' : 'trim.replaceWarning')
+                  : t('trim.loopHelp')))
             )}
           </span>
           <button type="button" className="btn btn-quiet btn-sm" onClick={close}>

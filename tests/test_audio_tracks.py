@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 from pathlib import Path
 import shutil
@@ -85,9 +86,9 @@ def make_source(path):
                     '-metadata:s:a:2', 'title=Microphone', str(path)], check=True, timeout=15)
 
 
-def tone_levels(path):
+def tone_levels(path, stream=0):
     raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(path),
-                                   '-ss', '0.1', '-t', '0.5', '-map', '0:a:0',
+                                   '-ss', '0.1', '-t', '0.5', '-map', f'0:a:{stream}',
                                    '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'], timeout=10)
     samples = struct.unpack('<' + 'f' * (len(raw) // 4), raw)
     return [abs(sum(x * complex(math.cos(2*math.pi*f*i/8000),
@@ -344,3 +345,131 @@ class TrackVolumeRestartTests(unittest.TestCase):
         self.assertEqual(ViceDaemon._recording_signature(stub), before)
         cfg.recording.audio_tracks = ['default_output']
         self.assertNotEqual(ViceDaemon._recording_signature(stub), before)
+
+
+@unittest.skipUnless(_share is not None, 'aiohttp is not installed')
+class TrimAudioSelectionTests(unittest.TestCase):
+    """What a trim is told to keep. Pure, so it needs no ffmpeg."""
+
+    def test_absent_or_complete_means_keep_everything(self):
+        # A client that never sends `audio` must get exactly what it always did.
+        self.assertIsNone(_share._requested_audio(None, 4))
+        self.assertIsNone(_share._requested_audio([3, 0, 2, 1], 4))
+
+    def test_a_subset_is_sorted_and_deduplicated(self):
+        self.assertEqual(_share._requested_audio([3, 1, 3], 4), (1, 3))
+
+    def test_an_empty_list_takes_the_sound_out(self):
+        self.assertEqual(_share._requested_audio([], 4), ())
+
+    def test_garbage_is_refused_rather_than_guessed_at(self):
+        for bad in ('1', [1.0], [True], [None], {'0': 1}, 2):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                _share._requested_audio(bad, 4)
+        for out_of_range in ([4], [-1]):
+            with self.assertRaises(ValueError, msg=repr(out_of_range)):
+                _share._requested_audio(out_of_range, 4)
+
+    def test_dropped_streams_become_negative_maps(self):
+        self.assertEqual(_share._drop_audio_args(None, 4), [])
+        self.assertEqual(_share._drop_audio_args((), 4), ['-map', '-0:a'])
+        self.assertEqual(_share._drop_audio_args((0, 2), 3), ['-map', '-0:a:1'])
+
+    def test_losing_the_default_track_promotes_the_first_kept(self):
+        self.assertEqual(
+            _share._drop_audio_args((1, 3), 4),
+            ['-map', '-0:a:0', '-map', '-0:a:2', '-disposition:a:0', 'default'],
+        )
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe') and _share is not None,
+                     'ffmpeg and aiohttp are required')
+class TrimKeepsChosenAudioTests(unittest.IsolatedAsyncioTestCase):
+    """A real cut through the trim endpoint, told which sources to keep.
+
+    The fixture's three streams are three different tones, so which stream
+    ended up where can be read off the audio itself rather than trusted from a
+    title tag.
+    """
+
+    async def asyncSetUp(self):
+        from unittest import mock
+        from vice.config import Config
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.source = self.root / 'clip.mkv'
+        make_source(self.source)
+        cfg = Config()
+        cfg.output.directory = str(self.root)
+        cfg.sharing.cloudflare_tunnel = False
+        self.server = _share.ShareServer(cfg)
+        self.server._clips['clip'] = self.source
+        for target, kwargs in (
+            ('add_clip', {}),
+            ('_broadcast_clip', {'new': mock.AsyncMock()}),
+        ):
+            patcher = mock.patch.object(self.server, target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def trim(self, **body):
+        from unittest import mock
+        req = mock.MagicMock()
+        req.match_info = {'slug': 'clip'}
+        req.json = mock.AsyncMock(return_value={'start': 0.2, 'end': 1.8, **body})
+        response = await self.server._api_trim(req)
+        return json.loads(response.text)
+
+    def streams(self, path):
+        out = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'a',
+             '-show_entries', 'stream_disposition=default:stream_tags=title',
+             '-of', 'json', str(path)],
+            capture_output=True, text=True, check=True, timeout=10).stdout
+        return [(s.get('tags', {}).get('title', ''), s['disposition']['default'])
+                for s in json.loads(out)['streams']]
+
+    def dominant_tone(self, path, stream):
+        levels = tone_levels(path, stream)
+        return (440, 880, 1320)[levels.index(max(levels))]
+
+    async def test_a_copy_keeps_only_the_chosen_tracks_in_their_order(self):
+        body = await self.trim(copy=True, audio=[1, 2])
+        self.assertTrue(body['ok'], body)
+        copy = self.root / f"{body['slug']}.mkv"
+        self.assertEqual(self.streams(copy), [('Game', 1), ('Microphone', 0)])
+        self.assertEqual([self.dominant_tone(copy, i) for i in (0, 1)], [880, 1320])
+        # A copy leaves the original exactly as it was.
+        self.assertEqual(len(self.streams(self.source)), 3)
+
+    async def test_no_list_still_keeps_every_track(self):
+        body = await self.trim(copy=True)
+        self.assertTrue(body['ok'], body)
+        copy = self.root / f"{body['slug']}.mkv"
+        self.assertEqual([t for t, _ in self.streams(copy)], ['Combined', 'Game', 'Microphone'])
+
+    async def test_replacing_with_no_tracks_leaves_a_silent_clip(self):
+        body = await self.trim(audio=[])
+        self.assertTrue(body['ok'], body)
+        self.assertEqual(self.streams(self.source), [])
+        self.assertEqual((await probe_media(self.source))['audio_streams'], 0)
+
+    async def test_a_track_the_clip_does_not_have_changes_nothing(self):
+        before = self.source.read_bytes()
+        body = await self.trim(audio=[0, 7])
+        self.assertFalse(body['ok'])
+        self.assertIn('not in this clip', body['error'])
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['clip.mkv'])
+
+    async def test_a_result_with_the_wrong_tracks_never_replaces_the_original(self):
+        from unittest import mock
+        before = self.source.read_bytes()
+        # As if ffmpeg had ignored the maps and kept everything.
+        with mock.patch.object(_share, '_drop_audio_args', return_value=[]):
+            body = await self.trim(audio=[0])
+        self.assertFalse(body['ok'])
+        self.assertIn('3 audio tracks instead of 1', body['error'])
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['clip.mkv'])
