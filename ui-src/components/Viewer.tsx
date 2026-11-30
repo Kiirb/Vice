@@ -661,6 +661,22 @@ export function Viewer(props: ViewerProps) {
                 className="viewer-expanded-bar"
                 onClick={e => e.stopPropagation()}
                 onDoubleClick={e => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="player-btn"
+                  onClick={() => step(-1)}
+                  disabled={index <= 0}
+                  aria-label={t('viewer.prevClip')}>
+                  <StepGlyph dir="back" />
+                </button>
+                <button
+                  type="button"
+                  className="player-btn"
+                  onClick={() => step(1)}
+                  disabled={index < 0 || index >= clips.length - 1}
+                  aria-label={t('viewer.nextClip')}>
+                  <StepGlyph dir="forward" />
+                </button>
                 <span className="mono player-tc">{formatDuration(position.current, true)}</span>
                 <Scrubber
                   percent={percent}
