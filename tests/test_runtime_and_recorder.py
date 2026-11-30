@@ -694,6 +694,9 @@ class _FakeRecorder:
     def on_clip_saved(self, cb) -> None:
         self._cb = cb
 
+    def on_clip_extended(self, cb) -> None:
+        self._extended_cb = cb
+
     def is_healthy(self) -> bool:
         return self.healthy
 

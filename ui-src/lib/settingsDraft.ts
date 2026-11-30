@@ -15,6 +15,7 @@ import type {Config} from './types';
 export interface Draft {
   bufferDuration: number;
   clipDuration: number;
+  mergeOverlapping: boolean;
   fps: string;
   resolution: string;
   customResolution: string;
@@ -40,6 +41,8 @@ export interface Draft {
   audioTrackVolumes: Record<string, number>;
   micVolume: number;
   soundPack: string;
+  /** Sink the sounds play on, '' for the default output. */
+  soundDevice: string;
   notifyVolume: number;
   sounds: Record<SoundKey, string>;
   audioTracks: string[];
@@ -67,6 +70,7 @@ export interface Draft {
   imageDirectory: string;
   tagWithGame: boolean;
   autoPlaylist: boolean;
+  dateFromFilename: boolean;
   clipNameTemplate: string;
 
   port: number;
@@ -132,6 +136,7 @@ export function draftFromConfig(config: Config): Draft {
   return {
     bufferDuration: num(r.buffer_duration, 120),
     clipDuration: num(r.clip_duration, 20),
+    mergeOverlapping: r.merge_overlapping_clips === true,
     fps: String(num(r.fps, 60)),
     resolution: isPreset ? resolution : 'custom',
     customResolution: isPreset ? '' : resolution,
@@ -156,6 +161,7 @@ export function draftFromConfig(config: Config): Draft {
     micVolume: Math.round(num(r.microphone_volume, 1) * 100),
     notifyVolume: Math.round(num(n.sound_volume, 1) * 100),
     soundPack: str(n.sound_pack, 'classic'),
+    soundDevice: str(n.sound_device, ''),
     sounds: Object.fromEntries(
       SOUND_FIELDS.map(([key]) => [key, str(n[key], '')]),
     ) as Record<SoundKey, string>,
@@ -195,6 +201,7 @@ export function draftFromConfig(config: Config): Draft {
     imageDirectory: str(o.image_directory, ''),
     tagWithGame: o.tag_clips_with_game !== false,
     autoPlaylist: o.auto_playlist_by_game !== false,
+    dateFromFilename: o.date_from_filename !== false,
     clipNameTemplate: str(o.clip_name_template, ''),
 
     port: num(s.port, 8765),
@@ -247,6 +254,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
     recording: {
       buffer_duration: requiredBuffer(draft),
       clip_duration: draft.clipDuration,
+      merge_overlapping_clips: draft.mergeOverlapping,
       fps: Number(draft.fps),
       display: draft.display || null,
       follow_mouse_display: draft.followMouse,
@@ -287,6 +295,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
       image_directory: draft.imageDirectory,
       tag_clips_with_game: draft.tagWithGame,
       auto_playlist_by_game: draft.autoPlaylist,
+      date_from_filename: draft.dateFromFilename,
       clip_name_template: draft.clipNameTemplate.trim(),
     },
     sharing: {
@@ -309,6 +318,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
     notifications: {
       sound_volume: draft.notifyVolume / 100,
       sound_pack: draft.soundPack,
+      sound_device: draft.soundDevice.trim(),
       ...Object.fromEntries(
         SOUND_FIELDS.map(([key]) => [key, draft.sounds[key]?.trim() || null]),
       ),

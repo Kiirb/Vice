@@ -764,6 +764,8 @@
     "tagWithGameHelp": "Inclui o nome do jogo detectado ao final do nome dos arquivos dos clipes, por exemplo, Vice_Clip_4_Overwatch-2.mp4. Utiliza a mesma lista de jogos que o Rich Presence e as playlists automáticas.",
     "autoPlaylist": "Criar uma playlist por jogo",
     "autoPlaylistHelp": "Quando um jogo conhecido estiver em primeiro plano, os clipes serão colocados em uma playlist automática criada para o jogo com sua devida cor.",
+    "dateFromFilename": "Datar clipes pelo nome do arquivo",
+    "dateFromFilenameHelp": "Mostra e ordena os clipes pela data no nome (nomes do SteelSeries, gpu-screen-recorder e Vice). Desative para usar a data de modificação do arquivo. Clipes sem data no nome sempre usam a data de modificação.",
     "clipFilename": "Nome do arquivo do clipe",
     "clipFilenameNext": "Próximo clipe: {name}.mp4",
     "clipFilenameEmpty": "O padrão informada não renderiza nada, então a nomenclatura padrão será usada.",

@@ -133,6 +133,12 @@ class RecordingConfig:
     # Burn the "Clipped with Vice" watermark into exported clips.
     # Disabled by default to avoid encoding spikes while gaming.
     apply_watermark: bool = False
+    # Save a clip whose span overlaps the clip saved just before it by
+    # extending that clip instead, so a run of presses becomes one clip with
+    # nothing repeated. The merged clip can grow past buffer_duration.
+    # gpu-screen-recorder only; off while the watermark or a volume setting
+    # re-encodes clips.
+    merge_overlapping_clips: bool = False
     # PulseAudio/PipeWire sink name. "default" works for most setups.
     audio_sink: str = "default"
     # Optional extra flags appended to gpu-screen-recorder commands.
@@ -209,6 +215,12 @@ class OutputConfig:
     # Auto-file each clip into a per-game playlist when a known game is focused.
     # Independent of filename tagging; uses the same detection.
     auto_playlist_by_game: bool = True
+    # Date and order clips by the timestamp in their filename (SteelSeries
+    # Game__2026-01-03__16-19-00, gpu-screen-recorder Replay_..., Vice's own
+    # $date_$time) instead of the file's modified time, which editing,
+    # copying or library moves in other apps reset. Clips without a date in
+    # their name fall back to the modified time.
+    date_from_filename: bool = True
     # Override the Vice_Clip_N[_Game] clip filename. Supports $n, $date, $time
     # and $game; empty keeps the default naming. Session recordings are
     # unaffected. e.g. "clip_$date_$time" -> clip_2026-07-19_1600.mp4
@@ -287,6 +299,10 @@ class NotificationsConfig:
     # Which built-in set of sounds plays: classic | futuristic (#300). A
     # custom sound above still wins for its own event.
     sound_pack: str = "classic"
+    # Output device (PulseAudio/PipeWire sink name) the sounds play on. Empty
+    # plays them on the default output. Point it at a device the recording
+    # does not capture, or every clip sound ends up in the next clip.
+    sound_device: str = ""
 
 
 @dataclass

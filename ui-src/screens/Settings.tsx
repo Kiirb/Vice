@@ -69,7 +69,7 @@ interface DisplayInfo {
 }
 
 export function Settings() {
-  const {state, saveConfig, notify} = useStore();
+  const {state, saveConfig, notify, refreshClips} = useStore();
   const {choose, chooseCustom, chooseMatugen, seed} = useAccentChoice();
   const matugenColors = state.matugen;
   const [picking, setPicking] = useState(false);
@@ -292,6 +292,8 @@ export function Settings() {
     if (corrected) update({bufferDuration: buffer});
 
     const patch = patchFromDraft({...draft, bufferDuration: buffer});
+    const clipDatesChanged =
+      patch.output.date_from_filename !== (config?.output?.date_from_filename !== false);
     const sharingChanged =
       Number(patch.sharing.port) !== Number(config?.sharing?.port ?? 8765) ||
       Boolean(patch.sharing.cloudflare_tunnel) !== Boolean(config?.sharing?.cloudflare_tunnel !== false);
@@ -317,6 +319,8 @@ export function Settings() {
       }
       if (result.restart_required && sharingChanged) setRestartNeeded(true);
       setBaseline(JSON.stringify(patch));
+      // Clip dates and order come from the server, so fetch them again.
+      if (clipDatesChanged) void refreshClips();
     } catch (err) {
       fail(t('settings.errSave'), err);
     } finally {
@@ -415,6 +419,17 @@ export function Settings() {
               step={5}
               onChange={clipDuration => update({clipDuration})}
               format={formatLengthLong}
+            />
+          </Row>
+
+          <Row
+            label={t('settings.mergeOverlapping')}
+            note={mergeOverlappingNote(draft)}
+            help={t('settings.mergeOverlappingHelp')}>
+            <Toggle
+              label={t('settings.mergeOverlapping')}
+              checked={draft.mergeOverlapping}
+              onChange={mergeOverlapping => update({mergeOverlapping})}
             />
           </Row>
 
@@ -691,6 +706,18 @@ export function Settings() {
               step={5}
               onChange={notifyVolume => update({notifyVolume})}
               format={v => (v > 0 ? `${v}%` : t('settings.volumeOff'))}
+            />
+          </Row>
+
+          <Row
+            label={t('settings.soundDevice')}
+            note={soundDeviceNote(draft)}
+            help={t('settings.soundDeviceHelp')}>
+            <Select
+              label={t('settings.soundDevice')}
+              value={draft.soundDevice}
+              onChange={soundDevice => update({soundDevice})}
+              options={soundDeviceOptions(draft.soundDevice, sources.sources)}
             />
           </Row>
 
@@ -979,6 +1006,16 @@ export function Settings() {
               label={t('settings.autoPlaylist')}
               checked={draft.autoPlaylist}
               onChange={autoPlaylist => update({autoPlaylist})}
+            />
+          </Row>
+
+          <Row
+            label={t('settings.dateFromFilename')}
+            help={t('settings.dateFromFilenameHelp')}>
+            <Toggle
+              label={t('settings.dateFromFilename')}
+              checked={draft.dateFromFilename}
+              onChange={dateFromFilename => update({dateFromFilename})}
             />
           </Row>
 
@@ -1661,6 +1698,46 @@ function desktopSourceNote(
     };
   }
   return {text: t('settings.desktopSourceHelp')};
+}
+
+/** Whether saving re-encodes clips, which leaves nothing to merge exactly. */
+function clipsReencoded(draft: Draft): boolean {
+  if (draft.audioTracks.length) {
+    return draft.audioTracks.some(id => (draft.audioTrackVolumes[id] ?? 100) !== 100);
+  }
+  return draft.micMono || draft.desktopVolume !== 100 || draft.micVolume !== 100;
+}
+
+function mergeOverlappingNote(draft: Draft): RowNote | null {
+  if (draft.mergeOverlapping && clipsReencoded(draft)) {
+    return {text: t('settings.mergeOverlappingUnavailable'), tone: 'warning'};
+  }
+  return null;
+}
+
+/** Outputs to play the sounds on: every sink that has a monitor source. */
+function soundDeviceOptions(selected: string, sources: AudioSource[]): Array<[string, string]> {
+  const options: Array<[string, string]> = [['', t('settings.soundDeviceDefault')]];
+  for (const s of sources) {
+    const m = /^device:(.+)\.monitor$/.exec(s.id || '');
+    if (!m) continue;
+    options.push([m[1], (s.label || m[1]).replace(/^Device: Monitor of /, '')]);
+  }
+  if (selected && !options.some(([id]) => id === selected)) {
+    options.push([selected, t('settings.savedOption', {id: selected})]);
+  }
+  return options;
+}
+
+function soundDeviceNote(draft: Draft): RowNote | null {
+  const recorded = draft.audioTracks.length
+    ? draft.audioTracks
+    : draft.captureAudio ? [draft.desktopSource] : [];
+  const monitor = draft.soundDevice ? `device:${draft.soundDevice}.monitor` : 'default_output';
+  if (recorded.includes(monitor)) {
+    return {text: t('settings.soundDeviceRecorded'), tone: 'warning'};
+  }
+  return null;
 }
 
 function clipNameNote(draft: Draft): RowNote | null {

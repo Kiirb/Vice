@@ -878,6 +878,8 @@
     "tagWithGameHelp": "Ajoute le jeu détecté aux noms de fichiers des clips, comme Vice_Clip_4_Overwatch-2.mp4. Utilise la même liste de jeux que Rich Presence et les playlists automatiques.",
     "autoPlaylist": "Créer une playlist par jeu",
     "autoPlaylistHelp": "Quand un jeu connu a le focus, range le clip dans une playlist automatique qui lui est dédiée, avec sa propre couleur.",
+    "dateFromFilename": "Dater les clips selon leur nom de fichier",
+    "dateFromFilenameHelp": "Affiche et trie les clips selon la date dans leur nom (noms SteelSeries, gpu-screen-recorder et Vice). Désactivez pour utiliser la date de modification du fichier. Les clips sans date dans leur nom utilisent toujours la date de modification.",
     "clipFilename": "Nom de fichier des clips",
     "clipFilenameNext": "Prochain clip : {name}.mp4",
     "clipFilenameEmpty": "Ce modèle ne produit rien, donc le nom par défaut sera utilisé.",

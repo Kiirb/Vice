@@ -317,6 +317,29 @@ def _save_app_state(state: dict) -> None:
     APP_STATE_PATH.write_text(json.dumps(state))
 
 
+# Timestamps clip recorders write into filenames, most specific first:
+#   2026-01-03__16-19-00 (SteelSeries), 2026-08-07_20-18-03 (gpu-screen-recorder)
+#   2026-08-03_2235 (Vice $date_$time), 20260803_223512 (vice_%Y%m%d_%H%M%S)
+_NAME_DATE_RES = (
+    re.compile(r"(?<!\d)(\d{4})-(\d\d)-(\d\d)_{1,2}(\d\d)-(\d\d)-(\d\d)(?!\d)"),
+    re.compile(r"(?<!\d)(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)()(?!\d)"),
+    re.compile(r"(?<!\d)(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)(?!\d)"),
+)
+
+
+def name_date(stem: str) -> Optional[datetime]:
+    """The local recording time written into a clip's filename, if any."""
+    for pattern in _NAME_DATE_RES:
+        m = pattern.search(stem)
+        if not m:
+            continue
+        try:
+            return datetime(*(int(g or 0) for g in m.groups()))
+        except ValueError:
+            continue
+    return None
+
+
 def _thumb_path(path: Path) -> Path:
     """Return cache path unique to this clip file content/version."""
     try:
@@ -699,6 +722,87 @@ async def _xdg_open(target: Path) -> None:
     if proc.returncode or complaint:
         log.warning("xdg-open %s exited %s: %s", target, proc.returncode,
                     complaint or "no output")
+
+
+def _default_folder_handler(env: dict[str, str]) -> str:
+    """The desktop file that opens folders, e.g. ``org.kde.dolphin.desktop``."""
+    try:
+        out = subprocess.run(["xdg-mime", "query", "default", "inode/directory"],
+                             env=env, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip()
+
+
+_detached: set[asyncio.Task] = set()
+
+
+async def _reveal_in_dolphin(target: Path, env: dict[str, str]) -> bool:
+    """Start a Dolphin window on *target*'s folder with *target* selected.
+
+    Dolphin restores its last session before it answers ShowItems, and when
+    that session already has the folder open it only switches to the tab, so
+    the file selected last time stays selected. Started with a file on the
+    command line it skips the restore.
+
+    It runs in a scope of its own, as when the desktop starts it, so it is
+    not stopped with Vice's service.
+    """
+    cmd = ["dolphin", "--new-window", "--select", str(target)]
+    if shutil.which("systemd-run", path=env.get("PATH")):
+        cmd = ["systemd-run", "--user", "--scope", "--collect", "--quiet", *cmd]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, env=env, start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        log.debug("Starting Dolphin on %s failed: %s", target, exc)
+        return False
+    # It runs until the window is closed; wait in the background so it is
+    # reaped then rather than left a zombie.
+    task = asyncio.create_task(proc.wait())
+    _detached.add(task)
+    task.add_done_callback(_detached.discard)
+    return True
+
+
+async def _reveal(target: Path) -> None:
+    """Open *target*'s folder in the file manager with *target* selected.
+
+    xdg-open can only open things, never select one. Dolphin is started with
+    the file to select; any other file manager is asked over D-Bus with the
+    freedesktop ShowItems call, which Nautilus, Nemo, Thunar and Caja answer.
+    Failing both, the folder is opened as before.
+    """
+    try:
+        await asyncio.to_thread(load_user_systemd_env)
+        env = await asyncio.to_thread(session_launch_env)
+        if (await asyncio.to_thread(_default_folder_handler, env) == "org.kde.dolphin.desktop"
+                and shutil.which("dolphin", path=env.get("PATH"))
+                and await _reveal_in_dolphin(target, env)):
+            return
+        proc = await asyncio.create_subprocess_exec(
+            "gdbus", "call", "--session",
+            "--dest", "org.freedesktop.FileManager1",
+            "--object-path", "/org/freedesktop/FileManager1",
+            "--method", "org.freedesktop.FileManager1.ShowItems",
+            f"['{target.resolve().as_uri()}']", "",
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await communicate_with_timeout(proc, timeout=30)
+    except (asyncio.TimeoutError, OSError) as exc:
+        log.debug("ShowItems for %s failed: %s", target, exc)
+    else:
+        if proc.returncode == 0:
+            return
+        log.debug("ShowItems for %s exited %s: %s", target, proc.returncode,
+                  (stderr or b"").decode(errors="replace").strip() or "no output")
+    await _xdg_open(target.parent)
 
 
 def _requested_audio(value, streams: int) -> Optional[tuple[int, ...]]:
@@ -1598,6 +1702,23 @@ class ShareServer:
             "playlists": self.playlists.list_playlists(),
         })
 
+    def clip_busy(self, slug: str) -> bool:
+        """Whether a trim is rewriting this clip right now."""
+        return slug in self._trimming
+
+    def clip_replaced(self, slug: str) -> None:
+        """A clip's file was rewritten in place (trimmed, or extended by a
+        merged save): drop everything cached from the old file and tell the UI.
+        Name, game, playlists and share links stay with the slug."""
+        path = self._clips.get(slug)
+        if path is None:
+            return
+        _purge_slug_thumbs(slug)
+        _purge_slug_proxies(slug)
+        _purge_clip_discord(path)
+        self._meta.pop(slug, None)
+        asyncio.create_task(self._broadcast_clip(slug, path))
+
     async def refresh_clip(self, slug: str) -> None:
         """Tell the UI a clip's details changed."""
         path = self._clips.get(slug)
@@ -1644,12 +1765,22 @@ class ShareServer:
             self._meta[slug] = await _ffprobe(path)
         return self._meta[slug]
 
+    def _clip_time(self, path: Path) -> datetime:
+        """When a clip was recorded: its filename's date if that setting is on
+        and the name has one, else the file's modified time. Raises OSError
+        when the file is gone."""
+        if getattr(self.cfg.output, "date_from_filename", True):
+            named = name_date(path.stem)
+            if named is not None:
+                return named
+        return datetime.fromtimestamp(path.stat().st_mtime)
+
     def _clip_json(self, slug: str, path: Path, meta: dict) -> dict:
         try:
             st = path.stat()
             size = st.st_size
             mtime_ns = st.st_mtime_ns
-            created_at = datetime.fromtimestamp(st.st_mtime).isoformat()
+            created_at = self._clip_time(path).isoformat()
         except OSError:
             size, mtime_ns, created_at = 0, 0, ""
 
@@ -2056,11 +2187,14 @@ class ShareServer:
     # ── REST handlers ─────────────────────────────────────────────────────────
 
     async def _api_clips(self, _: web.Request) -> web.Response:
+        def _when(path: Path) -> float:
+            try:
+                return self._clip_time(path).timestamp()
+            except (OSError, OverflowError, ValueError):
+                return 0
         items = [
             (slug, path) for slug, path in sorted(
-                self._clips.items(),
-                key=lambda kv: kv[1].stat().st_mtime if kv[1].exists() else 0,
-                reverse=True,
+                self._clips.items(), key=lambda kv: _when(kv[1]), reverse=True,
             )
             if path.exists()
         ]
@@ -2272,12 +2406,7 @@ class ShareServer:
         tmp.replace(path)
         if kept_keys is not None:
             keystore.save_sidecar(slug, keystore.cut_intervals(kept_keys, start, end))
-        # Clear cached thumbnail and metadata so they regenerate on next access
-        _purge_slug_thumbs(slug)
-        _purge_slug_proxies(slug)
-        _purge_clip_discord(path)
-        self._meta.pop(slug, None)
-        asyncio.create_task(self._broadcast_clip(slug, path))
+        self.clip_replaced(slug)
         return web.json_response({"ok": True, "slug": slug})
 
     async def _api_clip_game(self, req: web.Request) -> web.Response:
@@ -2387,7 +2516,7 @@ class ShareServer:
         path = self._clips.get(slug)
         if not path or not path.exists():
             raise web.HTTPNotFound()
-        asyncio.create_task(_xdg_open(path.parent))
+        asyncio.create_task(_reveal(path))
         return web.json_response({"ok": True})
 
     async def _api_get_app_state(self, _: web.Request) -> web.Response:
@@ -2586,7 +2715,7 @@ class ShareServer:
 
     async def _api_image_reveal(self, req: web.Request) -> web.Response:
         _, path = self._image_or_404(req)
-        asyncio.create_task(_xdg_open(path.parent))
+        asyncio.create_task(_reveal(path))
         return web.json_response({"ok": True})
 
     async def _api_image_open(self, req: web.Request) -> web.Response:

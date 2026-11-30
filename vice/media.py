@@ -23,6 +23,8 @@ log = logging.getLogger("vice.media")
 TEMP_FILE_GLOBS = ("*.trim.mp4", "*.wm.mp4", "*.fix.mp4", "*.trimming.mp4",
                    "*.trim.mkv", "*.wm.mkv", "*.fix.mkv", "*.trimming.mkv",
                    "*.export.mp4",
+                   # A merge of overlapping clips that was interrupted.
+                   "*.merging.mp4", "*.merging.mkv", "*.merging-*.mp4", "*.merging-*.txt",
                    # Left behind when an image annotation is interrupted
                    # between writing the new picture and moving it into place.
                    "*.annotating.png", "*.annotating.jpg", "*.annotating.jpeg")

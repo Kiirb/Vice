@@ -842,6 +842,8 @@
     "tagWithGameHelp": "Tambahkan nama game yang terdeteksi ke nama file klip, seperti Vice_Clip_4_Overwatch-2.mp4. Menggunakan daftar game yang sama dengan Rich Presence dan daftar putar otomatis.",
     "autoPlaylist": "Buat daftar putar per game",
     "autoPlaylistHelp": "Saat game yang dikenali sedang aktif, masukkan klip ke daftar putar otomatis untuk game itu dengan warna tersendiri.",
+    "dateFromFilename": "Tanggal klip dari nama file",
+    "dateFromFilenameHelp": "Tampilkan dan urutkan klip menurut tanggal di namanya (nama dari SteelSeries, gpu-screen-recorder, dan Vice). Matikan untuk memakai tanggal ubah file. Klip tanpa tanggal di nama selalu memakai tanggal ubah.",
     "clipFilename": "Nama file klip",
     "clipFilenameNext": "Klip berikutnya: {name}.mp4",
     "clipFilenameEmpty": "Templat itu menghasilkan nama kosong, jadi penamaan bawaan akan digunakan.",
