@@ -30,12 +30,13 @@ import time
 import unicodedata
 from abc import ABC, abstractmethod
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from . import active_window
+from . import active_window, clipmerge
 from .config import Config
 from .media import get_duration as _get_duration
 from .media import probe_media_detailed
@@ -1736,10 +1737,21 @@ class Recorder(ABC):
         # Why the last clip failed, for the toast. A generic "check the log"
         # is no use to somebody whose clips are silently unreadable (#154).
         self.last_clip_error = ""
+        # Called with (clip, its duration before) when a save was merged into
+        # the clip before it instead of becoming a clip of its own.
+        self._extend_callbacks: list[Callable[[Path, float], None]] = []
+        # Asked before merging into a clip: True while something else, a trim
+        # from the UI, is rewriting that file.
+        self.clip_busy_cb: Optional[Callable[[Path], bool]] = None
 
     def on_clip_saved(self, cb: Callable[[Path], None]) -> None:
         """Register a callback invoked with the clip Path once it's ready."""
         self._clip_callbacks.append(cb)
+
+    def on_clip_extended(self, cb: Callable[[Path, float], None]) -> None:
+        """Register a callback invoked when a save was merged into the clip
+        before it, with that clip's Path and how long it was before."""
+        self._extend_callbacks.append(cb)
 
     def last_output(self) -> str:
         """Recent output from the capture process, for diagnosing a death.
@@ -1766,6 +1778,13 @@ class Recorder(ABC):
                 cb(path)
             except Exception:
                 log.exception("Clip callback raised")
+
+    def _emit_extended(self, path: Path, previous_duration: float) -> None:
+        for cb in self._extend_callbacks:
+            try:
+                cb(path, previous_duration)
+            except Exception:
+                log.exception("Clip extended callback raised")
 
     def is_healthy(self) -> bool:
         """Whether capture is believed to be live right now."""
@@ -1985,7 +2004,7 @@ def _gsr_replay_candidates(current: set[str], baseline: set[str]) -> set[str]:
         name
         for name in current - baseline
         if not name.startswith(("Vice_Clip_", "Vice_Session_"))
-        and not any(t in name for t in (".trim.", ".trimming.", ".wm.", ".fix."))
+        and not any(t in name for t in (".trim.", ".trimming.", ".wm.", ".fix.", ".merging"))
     }
 
 
@@ -2501,6 +2520,12 @@ async def _apply_volume_mix(path: Path, rc) -> None:
     tmp.replace(path)
 
 
+def _track_volume_pass_wanted(rc) -> bool:
+    """Whether _apply_track_volumes would re-encode saved clips."""
+    layout, mixed = _separate_track_layout(rc)
+    return bool(layout) and any(abs(v - 1.0) > 0.01 for v in _track_volumes(rc, layout, mixed))
+
+
 def _track_volumes(rc, layout: list[str], mixed: bool) -> list[float]:
     """Gain for each separate track in *layout*, 1.0 for the combined one."""
     listed = {str(t).strip() for t in (getattr(rc, "audio_tracks", None) or [])}
@@ -2673,6 +2698,9 @@ class GSRRecorder(Recorder):
         # pick one. Still GPU encoding, so it is worth telling the user apart
         # from the CPU fallback (#156).
         self.codec_fallback = False
+        # The last clip this recorder saved, so an overlapping save can be
+        # merged into it (merge_overlapping_clips).
+        self._last_clip: Optional[_LastClip] = None
 
     @property
     def name(self) -> str:
@@ -2920,6 +2948,10 @@ class GSRRecorder(Recorder):
                         newest, why,
                     )
                     return None
+                signal_at = self.last_save_signal_at
+                merged = await self._merge_into_last_clip(newest, clip_duration, signal_at)
+                if merged is not None:
+                    return merged
                 # Rename GSR's auto-generated filename to a sequential
                 # Vice_Clip_N name, tagged with the focused game if known.
                 seq_path = _next_clip_path(
@@ -2937,6 +2969,7 @@ class GSRRecorder(Recorder):
                 if self.cfg.recording.apply_watermark:
                     await _apply_watermark(trimmed)
                 log.info("Clip saved: %s", trimmed)
+                await self._remember_clip(trimmed, signal_at)
                 self._emit(trimmed)
                 return trimmed
 
@@ -2946,6 +2979,77 @@ class GSRRecorder(Recorder):
         )
         log.error("Timed out waiting for GSR to write clip")
         return None
+
+    # ── Merging overlapping saves ────────────────────────────────────────────
+
+    def _merge_wanted(self) -> bool:
+        rc = self.cfg.recording
+        if not getattr(rc, "merge_overlapping_clips", False):
+            return False
+        # The merge joins packets exactly as GSR wrote them. A pass that
+        # re-encodes a saved clip leaves nothing in it to line up with.
+        if rc.apply_watermark or _save_audio_pass_wanted(rc) or _track_volume_pass_wanted(rc):
+            log.info("Not merging overlapping clips: the watermark or a volume "
+                     "setting re-encodes every clip")
+            return False
+        return True
+
+    async def _remember_clip(self, path: Path, signal_at: Optional[float]) -> None:
+        if signal_at is None or not getattr(self.cfg.recording, "merge_overlapping_clips", False):
+            self._last_clip = None
+            return
+        try:
+            st = path.stat()
+            duration = await _get_duration(path)
+        except OSError:
+            self._last_clip = None
+            return
+        self._last_clip = _LastClip(path, signal_at, st.st_size, st.st_mtime_ns, duration)
+
+    async def _merge_into_last_clip(
+        self, replay: Path, window: int, signal_at: Optional[float],
+    ) -> Optional[Path]:
+        """Append *replay* to the clip saved before it when the clip this save
+        asked for overlaps that one. Returns the merged clip, or None to save
+        *replay* as a clip of its own."""
+        last = self._last_clip
+        if last is None or signal_at is None or not self._merge_wanted():
+            return None
+        gap = signal_at - last.signal_at
+        if gap > window:
+            return None
+        try:
+            st = last.path.stat()
+        except OSError:
+            log.info("Not merging: %s is gone", last.path.name)
+            self._last_clip = None
+            return None
+        if (st.st_size, st.st_mtime_ns) != (last.size, last.mtime_ns):
+            # Trimmed, re-encoded or replaced since: its end is no longer
+            # the end of the recording.
+            log.info("Not merging: %s changed since it was saved", last.path.name)
+            self._last_clip = None
+            return None
+        if self.clip_busy_cb is not None and self.clip_busy_cb(last.path):
+            log.info("Not merging: %s is being edited", last.path.name)
+            return None
+        if await clipmerge.merge(last.path, replay, gap=gap, window=window) is None:
+            return None
+        replay.unlink(missing_ok=True)
+        await self._remember_clip(last.path, signal_at)
+        log.info("Clip extended: %s (%.1fs, was %.1fs)", last.path,
+                 self._last_clip.duration if self._last_clip else 0.0, last.duration)
+        self._emit_extended(last.path, last.duration)
+        return last.path
+
+
+@dataclass(frozen=True)
+class _LastClip:
+    path: Path
+    signal_at: float      # time.monotonic() of its save signal, where it ends
+    size: int
+    mtime_ns: int
+    duration: float
 
 
 # ──────────────────────────────────────────────────────────────────────────────

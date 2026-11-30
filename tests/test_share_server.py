@@ -3510,3 +3510,53 @@ class XdgOpenTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLogs("vice.share", level="WARNING") as logs:
             await _share._xdg_open(Path(self.tmp.name))
         self.assertIn("exited 4", "\n".join(logs.output))
+
+    def _fake_gdbus(self, rc: int) -> Path:
+        root = Path(self.tmp.name)
+        seen = root / "gdbus.txt"
+        gdbus = root / "bin" / "gdbus"
+        gdbus.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{seen}"\nexit {rc}\n')
+        gdbus.chmod(0o755)
+        return seen
+
+    async def test_reveal_asks_the_file_manager_to_select_the_file(self) -> None:
+        seen = self._fake_gdbus(0)
+        clip = Path(self.tmp.name) / "it's a clip.mp4"
+        clip.write_bytes(b"")
+        with mock.patch("vice.runtime.user_systemd_env_snapshot", return_value={}), \
+                mock.patch("vice.share._default_folder_handler", return_value="org.gnome.Nautilus.desktop"):
+            await _share._reveal(clip)
+        args = seen.read_text().splitlines()
+        self.assertIn("org.freedesktop.FileManager1.ShowItems", args)
+        self.assertIn(f"['{clip.resolve().as_uri()}']", args)
+        self.assertNotIn("'", clip.resolve().as_uri())
+        self.assertFalse(self.record.exists())  # no folder opened as well
+
+    async def test_reveal_opens_the_folder_without_a_file_manager_on_the_bus(self) -> None:
+        self._fake_gdbus(1)
+        clip = Path(self.tmp.name) / "clip.mp4"
+        with mock.patch("vice.runtime.user_systemd_env_snapshot", return_value={}), \
+                mock.patch("vice.share._default_folder_handler", return_value=""):
+            await _share._reveal(clip)
+        self.assertEqual(self.record.read_text().splitlines()[0], self.tmp.name)
+
+    async def test_reveal_starts_dolphin_with_the_file_to_select(self) -> None:
+        # Asked over D-Bus, Dolphin restores its last session first and keeps
+        # whatever file that had selected in the folder.
+        root = Path(self.tmp.name)
+        seen = root / "launch.txt"
+        for name in ("dolphin", "systemd-run"):
+            fake = root / "bin" / name
+            fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{seen}"\n')
+            fake.chmod(0o755)
+        gdbus_seen = self._fake_gdbus(0)
+        clip = root / "clip.mp4"
+        with mock.patch("vice.runtime.user_systemd_env_snapshot", return_value={}), \
+                mock.patch("vice.share._default_folder_handler", return_value="org.kde.dolphin.desktop"):
+            await _share._reveal(clip)
+            await asyncio.gather(*_share._detached)
+        self.assertEqual(seen.read_text().splitlines(),
+                         ["--user", "--scope", "--collect", "--quiet",
+                          "dolphin", "--new-window", "--select", str(clip)])
+        self.assertFalse(gdbus_seen.exists())
+        self.assertFalse(self.record.exists())

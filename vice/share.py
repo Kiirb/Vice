@@ -724,6 +724,87 @@ def _requested_audio(value, streams: int) -> Optional[tuple[int, ...]]:
 def _drop_audio_args(keep: Optional[tuple[int, ...]], streams: int) -> list[str]:
     """ffmpeg arguments that leave only *keep* of the clip's audio streams.
 
+def _default_folder_handler(env: dict[str, str]) -> str:
+    """The desktop file that opens folders, e.g. ``org.kde.dolphin.desktop``."""
+    try:
+        out = subprocess.run(["xdg-mime", "query", "default", "inode/directory"],
+                             env=env, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return out.stdout.strip()
+
+
+_detached: set[asyncio.Task] = set()
+
+
+async def _reveal_in_dolphin(target: Path, env: dict[str, str]) -> bool:
+    """Start a Dolphin window on *target*'s folder with *target* selected.
+
+    Dolphin restores its last session before it answers ShowItems, and when
+    that session already has the folder open it only switches to the tab, so
+    the file selected last time stays selected. Started with a file on the
+    command line it skips the restore.
+
+    It runs in a scope of its own, as when the desktop starts it, so it is
+    not stopped with Vice's service.
+    """
+    cmd = ["dolphin", "--new-window", "--select", str(target)]
+    if shutil.which("systemd-run", path=env.get("PATH")):
+        cmd = ["systemd-run", "--user", "--scope", "--collect", "--quiet", *cmd]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, env=env, start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        log.debug("Starting Dolphin on %s failed: %s", target, exc)
+        return False
+    # It runs until the window is closed; wait in the background so it is
+    # reaped then rather than left a zombie.
+    task = asyncio.create_task(proc.wait())
+    _detached.add(task)
+    task.add_done_callback(_detached.discard)
+    return True
+
+
+async def _reveal(target: Path) -> None:
+    """Open *target*'s folder in the file manager with *target* selected.
+
+    xdg-open can only open things, never select one. Dolphin is started with
+    the file to select; any other file manager is asked over D-Bus with the
+    freedesktop ShowItems call, which Nautilus, Nemo, Thunar and Caja answer.
+    Failing both, the folder is opened as before.
+    """
+    try:
+        await asyncio.to_thread(load_user_systemd_env)
+        env = await asyncio.to_thread(session_launch_env)
+        if (await asyncio.to_thread(_default_folder_handler, env) == "org.kde.dolphin.desktop"
+                and shutil.which("dolphin", path=env.get("PATH"))
+                and await _reveal_in_dolphin(target, env)):
+            return
+        proc = await asyncio.create_subprocess_exec(
+            "gdbus", "call", "--session",
+            "--dest", "org.freedesktop.FileManager1",
+            "--object-path", "/org/freedesktop/FileManager1",
+            "--method", "org.freedesktop.FileManager1.ShowItems",
+            f"['{target.resolve().as_uri()}']", "",
+            env=env,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, stderr = await communicate_with_timeout(proc, timeout=30)
+    except (asyncio.TimeoutError, OSError) as exc:
+        log.debug("ShowItems for %s failed: %s", target, exc)
+    else:
+        if proc.returncode == 0:
+            return
+        log.debug("ShowItems for %s exited %s: %s", target, proc.returncode,
+                  (stderr or b"").decode(errors="replace").strip() or "no output")
+    await _xdg_open(target.parent)
+
+
     Negative maps after KEEP_ALL_STREAMS rather than one positive map per kept
     stream, so everything else that mapping carries stays exactly as it is and
     the kept tracks stay in their recorded order.
@@ -1621,6 +1702,23 @@ class ShareServer:
 
     async def _api_overlay_move(self, req: web.Request) -> web.Response:
         body = await req.json()
+    def clip_busy(self, slug: str) -> bool:
+        """Whether a trim is rewriting this clip right now."""
+        return slug in self._trimming
+
+    def clip_replaced(self, slug: str) -> None:
+        """A clip's file was rewritten in place (trimmed, or extended by a
+        merged save): drop everything cached from the old file and tell the UI.
+        Name, game, playlists and share links stay with the slug."""
+        path = self._clips.get(slug)
+        if path is None:
+            return
+        _purge_slug_thumbs(slug)
+        _purge_slug_proxies(slug)
+        _purge_clip_discord(path)
+        self._meta.pop(slug, None)
+        asyncio.create_task(self._broadcast_clip(slug, path))
+
         if self.key_overlay_move_cb is None:
             return web.json_response({"ok": False})
         self.key_overlay_move_cb(bool(body.get("on")))
@@ -2272,12 +2370,7 @@ class ShareServer:
         tmp.replace(path)
         if kept_keys is not None:
             keystore.save_sidecar(slug, keystore.cut_intervals(kept_keys, start, end))
-        # Clear cached thumbnail and metadata so they regenerate on next access
-        _purge_slug_thumbs(slug)
-        _purge_slug_proxies(slug)
-        _purge_clip_discord(path)
-        self._meta.pop(slug, None)
-        asyncio.create_task(self._broadcast_clip(slug, path))
+        self.clip_replaced(slug)
         return web.json_response({"ok": True, "slug": slug})
 
     async def _api_clip_game(self, req: web.Request) -> web.Response:
@@ -2387,7 +2480,7 @@ class ShareServer:
         path = self._clips.get(slug)
         if not path or not path.exists():
             raise web.HTTPNotFound()
-        asyncio.create_task(_xdg_open(path.parent))
+        asyncio.create_task(_reveal(path))
         return web.json_response({"ok": True})
 
     async def _api_get_app_state(self, _: web.Request) -> web.Response:
@@ -2586,7 +2679,7 @@ class ShareServer:
 
     async def _api_image_reveal(self, req: web.Request) -> web.Response:
         _, path = self._image_or_404(req)
-        asyncio.create_task(_xdg_open(path.parent))
+        asyncio.create_task(_reveal(path))
         return web.json_response({"ok": True})
 
     async def _api_image_open(self, req: web.Request) -> web.Response:

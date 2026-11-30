@@ -133,6 +133,12 @@ class RecordingConfig:
     # Burn the "Clipped with Vice" watermark into exported clips.
     # Disabled by default to avoid encoding spikes while gaming.
     apply_watermark: bool = False
+    # Save a clip whose span overlaps the clip saved just before it by
+    # extending that clip instead, so a run of presses becomes one clip with
+    # nothing repeated. The merged clip can grow past buffer_duration.
+    # gpu-screen-recorder only; off while the watermark or a volume setting
+    # re-encodes clips.
+    merge_overlapping_clips: bool = False
     # PulseAudio/PipeWire sink name. "default" works for most setups.
     audio_sink: str = "default"
     # Optional extra flags appended to gpu-screen-recorder commands.
@@ -293,6 +299,10 @@ class NotificationsConfig:
 class UIConfig:
     # Opt in to retaining the GUI in the tray on X / in-app Minimize.
     # Otherwise release the GUI while the recording daemon keeps running.
+    # Output device (PulseAudio/PipeWire sink name) the sounds play on. Empty
+    # plays them on the default output. Point it at a device the recording
+    # does not capture, or every clip sound ends up in the next clip.
+    sound_device: str = ""
     close_to_tray: bool = False
     # Let Chromium decode clip previews on the GPU. Off by default: hardware
     # decode draws a black rectangle on a lot of Linux GPU and driver

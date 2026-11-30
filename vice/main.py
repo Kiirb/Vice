@@ -48,7 +48,7 @@ from .config import (
     save as save_config,
 )
 from .hotkey import HotkeyListener, can_access_hotkeys, list_available_keys
-from .keys import KeyRing, save_sidecar as save_key_sidecar
+from .keys import KeyRing, load_sidecar as load_key_sidecar, save_sidecar as save_key_sidecar
 from .media import cleanup_temp_files, probe_media
 from .overlay_host import KeyOverlayHost
 from .platform_info import detect_platform
@@ -194,6 +194,7 @@ WINDOW_CAPTURE_INTERVAL = 5.0
 class ViceDaemon:
     def __init__(self) -> None:
         self.cfg      = load_config()
+        audio.set_output_device(self.cfg.notifications.sound_device)
         self.recorder = create_recorder(self.cfg)
         self.hotkeys  = HotkeyListener()
         self.share:   Optional[ShareServer] = None
@@ -215,6 +216,10 @@ class ViceDaemon:
         self._pending_recording_apply = False
         self._config_apply_lock = asyncio.Lock()
         self._clip_task: Optional[asyncio.Task] = None
+        # A press that came in while a save was still running, kept when
+        # merging is on: that save may be a merge, which takes a few seconds
+        # on a long clip, and the press means "keep going". Holds the duration.
+        self._clip_pending: Optional[tuple[Optional[int]]] = None
         self._screenshot_task: Optional[asyncio.Task] = None
         self._watchdog_task: Optional[asyncio.Task] = None
         self._upgrade_task: Optional[asyncio.Task] = None
@@ -493,6 +498,8 @@ class ViceDaemon:
         recorder, so moving one must not restart it and empty the buffer."""
         recording = asdict(self.cfg.recording)
         recording.pop("audio_track_volumes", None)
+        # Read when a clip is saved, never by the recorder process.
+        recording.pop("merge_overlapping_clips", None)
         return json.dumps(recording, sort_keys=True)
 
     def _clips_in_library(self) -> int:
@@ -532,6 +539,19 @@ class ViceDaemon:
                     "codec_fallback": bool(getattr(self.recorder, "codec_fallback", False)),
                 })
             )
+
+    def _clip_busy(self, path: Path) -> bool:
+        return bool(self.share and self.share.clip_busy(path.stem))
+
+    def _on_clip_extended(self, path: Path, previous_duration: float) -> None:
+        """A save overlapped the clip before it and was merged into it."""
+        click.echo(f"\n[Vice] Clip extended: {path}")
+        if not self.share:
+            return
+        self.share.clip_replaced(path.stem)
+        if self.key_ring is not None and self.cfg.overlay.keys_in_clips:
+            end = getattr(self.recorder, "last_save_signal_at", None) or time.monotonic()
+            asyncio.create_task(self._store_clip_keys(path, end, keep_before=previous_duration))
 
     def _broadcast_status(self, recording: bool) -> None:
         if not self.share:
@@ -744,6 +764,8 @@ class ViceDaemon:
         recorder and for every replacement built on a config change, so game
         filename tagging and auto playlists survive settings changes."""
         recorder.on_clip_saved(self._on_clip_saved)
+        recorder.on_clip_extended(self._on_clip_extended)
+        recorder.clip_busy_cb = self._clip_busy
         # Tag clip filenames with the focused game (curated list, same
         # detection as Discord Rich Presence); also feeds the auto playlists.
         recorder.clip_tag_cb = self._clip_game_tag
@@ -1089,6 +1111,7 @@ class ViceDaemon:
     async def _apply_live_config(self) -> None:
         """Apply config changes and restart recorder when recording settings changed."""
         async with self._config_apply_lock:
+            audio.set_output_device(self.cfg.notifications.sound_device)
             self._bind_hotkeys()
             # Before the restart check, so turning follow-the-pointer off drops
             # the override and the recorder goes back to the saved display.
@@ -1471,8 +1494,11 @@ class ViceDaemon:
             asyncio.create_task(self.share.broadcast(
                 {"type": "key_overlay", **self.key_overlay.state()}))
 
-    async def _store_clip_keys(self, path: Path, end: float) -> None:
-        """Keep the overlay's keys from the clip's own span beside it."""
+    async def _store_clip_keys(self, path: Path, end: float, keep_before: float = 0.0) -> None:
+        """Keep the overlay's keys from the clip's own span beside it.
+
+        *keep_before* keeps the saved keys up to that many seconds into the
+        clip, for a merged clip that reaches back further than the ring."""
         ring = self.key_ring
         if ring is None:
             return
@@ -1482,6 +1508,10 @@ class ViceDaemon:
             if duration <= 0:
                 return
             intervals = ring.intervals(end - duration, end)
+            kept = load_key_sidecar(path.stem) if keep_before > 0 else None
+            if kept:
+                intervals = ([k for k in kept if k[0] < keep_before]
+                             + [k for k in intervals if k[0] >= keep_before])
             await asyncio.to_thread(save_key_sidecar, path.stem, intervals)
         except Exception:
             log.exception("Could not keep the keys for %s", path.name)
@@ -1673,6 +1703,10 @@ class ViceDaemon:
                 )
         else:
             if self._clip_task and not self._clip_task.done():
+                if getattr(self.cfg.recording, "merge_overlapping_clips", False):
+                    log.info("Clip save in progress; saving again when it finishes")
+                    self._clip_pending = (duration,)
+                    return
                 log.info("Clip save already in progress; ignoring new trigger")
                 return
             self._clip_task = asyncio.create_task(self._save_clip(duration))
@@ -1763,6 +1797,7 @@ class ViceDaemon:
     def _clip_task_done(self, task: asyncio.Task) -> None:
         if self._clip_task is task:
             self._clip_task = None
+        pending, self._clip_pending = self._clip_pending, None
         if task.cancelled():
             return
         try:
@@ -1774,6 +1809,9 @@ class ViceDaemon:
                     "type": "clip_error",
                     "error": self._clip_error_text(),
                 }))
+        if pending is not None and not self._session_active:
+            self._clip_task = asyncio.create_task(self._save_clip(pending[0]))
+            self._clip_task.add_done_callback(self._clip_task_done)
 
     async def _handle_session_toggle(self) -> None:
         await self._change_session(None)

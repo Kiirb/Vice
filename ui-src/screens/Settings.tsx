@@ -422,6 +422,17 @@ export function Settings() {
             <Select
               label={t('settings.frameRate')}
               value={draft.fps}
+          <Row
+            label={t('settings.mergeOverlapping')}
+            note={mergeOverlappingNote(draft)}
+            help={t('settings.mergeOverlappingHelp')}>
+            <Toggle
+              label={t('settings.mergeOverlapping')}
+              checked={draft.mergeOverlapping}
+              onChange={mergeOverlapping => update({mergeOverlapping})}
+            />
+          </Row>
+
               onChange={fps => update({fps})}
               options={['24', '30', '50', '60', '120', '144'].map(v => [v, t('settings.fpsOption', {fps: v})] as [string, string])}
             />
@@ -696,6 +707,18 @@ export function Settings() {
 
           <Row label={t('sounds.label')}>
             <SoundPackPicker value={draft.soundPack} onChange={soundPack => update({soundPack})} />
+          </Row>
+
+          <Row
+            label={t('settings.soundDevice')}
+            note={soundDeviceNote(draft)}
+            help={t('settings.soundDeviceHelp')}>
+            <Select
+              label={t('settings.soundDevice')}
+              value={draft.soundDevice}
+              onChange={soundDevice => update({soundDevice})}
+              options={soundDeviceOptions(draft.soundDevice, sources.sources)}
+            />
           </Row>
 
           <Row
@@ -1677,6 +1700,46 @@ function keyOverlayNote(state: KeyOverlayState | null, wanted: boolean): RowNote
   if (!wanted || !state?.error) return undefined;
   const text = {
     'no-layer-shell': t('settings.overlayNoLayerShell'),
+/** Whether saving re-encodes clips, which leaves nothing to merge exactly. */
+function clipsReencoded(draft: Draft): boolean {
+  if (draft.audioTracks.length) {
+    return draft.audioTracks.some(id => (draft.audioTrackVolumes[id] ?? 100) !== 100);
+  }
+  return draft.micMono || draft.desktopVolume !== 100 || draft.micVolume !== 100;
+}
+
+function mergeOverlappingNote(draft: Draft): RowNote | null {
+  if (draft.mergeOverlapping && clipsReencoded(draft)) {
+    return {text: t('settings.mergeOverlappingUnavailable'), tone: 'warning'};
+  }
+  return null;
+}
+
+/** Outputs to play the sounds on: every sink that has a monitor source. */
+function soundDeviceOptions(selected: string, sources: AudioSource[]): Array<[string, string]> {
+  const options: Array<[string, string]> = [['', t('settings.soundDeviceDefault')]];
+  for (const s of sources) {
+    const m = /^device:(.+)\.monitor$/.exec(s.id || '');
+    if (!m) continue;
+    options.push([m[1], (s.label || m[1]).replace(/^Device: Monitor of /, '')]);
+  }
+  if (selected && !options.some(([id]) => id === selected)) {
+    options.push([selected, t('settings.savedOption', {id: selected})]);
+  }
+  return options;
+}
+
+function soundDeviceNote(draft: Draft): RowNote | null {
+  const recorded = draft.audioTracks.length
+    ? draft.audioTracks
+    : draft.captureAudio ? [draft.desktopSource] : [];
+  const monitor = draft.soundDevice ? `device:${draft.soundDevice}.monitor` : 'default_output';
+  if (recorded.includes(monitor)) {
+    return {text: t('settings.soundDeviceRecorded'), tone: 'warning'};
+  }
+  return null;
+}
+
     'no-gtk': t('settings.overlayNoGtk'),
     'no-display': t('settings.overlayNoDisplay'),
     crashed: t('settings.overlayCrashed'),

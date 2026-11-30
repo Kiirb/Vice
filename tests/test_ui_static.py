@@ -194,8 +194,8 @@ class PlatformWorkaroundTests(unittest.TestCase):
         settings = (UI_SRC / "screens" / "Settings.tsx").read_text()
         self.assertEqual(
             settings.count("settings.savedOption"),
-            3,
-            "all three pickers must keep a saved value",
+            4,
+            "all four pickers must keep a saved value",
         )
         copy = english_copy()
         self.assertIn("(saved)", copy["settings"]["savedOption"])

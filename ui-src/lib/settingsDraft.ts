@@ -15,6 +15,7 @@ import type {Config} from './types';
 export interface Draft {
   bufferDuration: number;
   clipDuration: number;
+  mergeOverlapping: boolean;
   fps: string;
   resolution: string;
   customResolution: string;
@@ -40,6 +41,8 @@ export interface Draft {
   audioTrackVolumes: Record<string, number>;
   micVolume: number;
   soundPack: string;
+  /** Sink the sounds play on, '' for the default output. */
+  soundDevice: string;
   notifyVolume: number;
   sounds: Record<SoundKey, string>;
   audioTracks: string[];
@@ -133,6 +136,7 @@ export function draftFromConfig(config: Config): Draft {
     bufferDuration: num(r.buffer_duration, 120),
     clipDuration: num(r.clip_duration, 20),
     fps: String(num(r.fps, 60)),
+    mergeOverlapping: r.merge_overlapping_clips === true,
     resolution: isPreset ? resolution : 'custom',
     customResolution: isPreset ? '' : resolution,
     container: str(r.container, 'mp4'),
@@ -157,6 +161,7 @@ export function draftFromConfig(config: Config): Draft {
     notifyVolume: Math.round(num(n.sound_volume, 1) * 100),
     soundPack: str(n.sound_pack, 'classic'),
     sounds: Object.fromEntries(
+    soundDevice: str(n.sound_device, ''),
       SOUND_FIELDS.map(([key]) => [key, str(n[key], '')]),
     ) as Record<SoundKey, string>,
     audioTracks: Array.isArray(r.audio_tracks) ? r.audio_tracks.map(String) : [],
@@ -249,6 +254,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
       clip_duration: draft.clipDuration,
       fps: Number(draft.fps),
       display: draft.display || null,
+      merge_overlapping_clips: draft.mergeOverlapping,
       follow_mouse_display: draft.followMouse,
       window_capture: draft.windowCapture,
       resolution: resolution === false ? null : resolution,
@@ -312,6 +318,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
       ...Object.fromEntries(
         SOUND_FIELDS.map(([key]) => [key, draft.sounds[key]?.trim() || null]),
       ),
+      sound_device: draft.soundDevice.trim(),
     },
     ui: {
       hardware_video_decode: draft.hardwareDecode,

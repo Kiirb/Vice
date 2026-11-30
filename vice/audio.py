@@ -222,6 +222,29 @@ def _find_player() -> Optional[str]:
     return None
 
 
+# Output device (sink name) the sounds play on, "" for the default output.
+# The daemon sets it from notifications.sound_device.
+_output_device = ""
+
+
+def set_output_device(name: Optional[str]) -> None:
+    """Play the sounds on sink *name*, or on the default output when empty.
+
+    A sound played on an output the recording captures lands in the next
+    clip, and in the middle of a merged one, so this is how to keep it out.
+    """
+    global _output_device
+    _output_device = (name or "").strip()
+
+
+def _player_env() -> Optional[dict]:
+    """Environment for the player. PULSE_SINK picks the output for paplay and
+    for ffplay and aplay going through PulseAudio or PipeWire alike."""
+    if not _output_device:
+        return None
+    return {**os.environ, "PULSE_SINK": _output_device}
+
+
 def _player_cmd(player: str, wav_path: Path) -> list[str]:
     if "ffplay" in player:
         return [player, "-nodisp", "-autoexit", "-loglevel", "quiet", str(wav_path)]
@@ -273,6 +296,7 @@ async def _run_player(player: str, sound: Path) -> Optional[str]:
             *_player_cmd(player, sound),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
+            env=_player_env(),
         )
     except OSError as exc:
         return str(exc)
