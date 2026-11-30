@@ -808,6 +808,8 @@
     "tagWithGameHelp": "Hängt das erkannte Spiel an den Dateinamen an, etwa Vice_Clip_4_Overwatch-2.mp4. Nutzt dieselbe Spieleliste wie Rich Presence und die automatischen Playlists.",
     "autoPlaylist": "Eine Playlist pro Spiel anlegen",
     "autoPlaylistHelp": "Ist ein bekanntes Spiel im Fokus, wird der Clip in eine automatische Playlist dafür einsortiert, mit eigener Farbe.",
+    "dateFromFilename": "Clips nach Datum im Dateinamen datieren",
+    "dateFromFilenameHelp": "Clips nach dem Datum in ihrem Namen anzeigen und sortieren (Namen von SteelSeries, gpu-screen-recorder und Vice). Ausschalten, um das Änderungsdatum der Datei zu verwenden. Clips ohne Datum im Namen nutzen immer das Änderungsdatum.",
     "clipFilename": "Clip-Dateiname",
     "clipFilenameNext": "Nächster Clip: {name}.mp4",
     "clipFilenameEmpty": "Diese Vorlage ergibt nichts, deshalb wird die Standardbenennung verwendet.",

@@ -508,6 +508,7 @@ class SettingsCoverageTests(unittest.TestCase):
             "disable_while_focused",
             "tag_clips_with_game",
             "auto_playlist_by_game",
+            "date_from_filename",
             "clip_name_template",
             "image_directory",
             "cloudflare_tunnel",

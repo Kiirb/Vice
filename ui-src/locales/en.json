@@ -943,6 +943,8 @@
     "tagWithGameHelp": "Add the game to clip filenames, like Vice_Clip_4_Overwatch-2.mp4.",
     "autoPlaylist": "Create a playlist per game",
     "autoPlaylistHelp": "When a known game is focused, file the clip into an auto playlist for it with its own colour.",
+    "dateFromFilename": "Date clips by their filename",
+    "dateFromFilenameHelp": "Show and sort clips by the date in their name (SteelSeries, gpu-screen-recorder and Vice names). Turn off to use the file's modified date. Clips without a date in their name always use the modified date.",
     "clipFilename": "Clip filename",
     "clipFilenameNext": "Next clip: {name}.mp4",
     "clipFilenameEmpty": "That template renders to nothing, so the default naming will be used.",

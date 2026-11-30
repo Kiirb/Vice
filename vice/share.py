@@ -317,6 +317,29 @@ def _save_app_state(state: dict) -> None:
     APP_STATE_PATH.write_text(json.dumps(state))
 
 
+# Timestamps clip recorders write into filenames, most specific first:
+#   2026-01-03__16-19-00 (SteelSeries), 2026-08-07_20-18-03 (gpu-screen-recorder)
+#   2026-08-03_2235 (Vice $date_$time), 20260803_223512 (vice_%Y%m%d_%H%M%S)
+_NAME_DATE_RES = (
+    re.compile(r"(?<!\d)(\d{4})-(\d\d)-(\d\d)_{1,2}(\d\d)-(\d\d)-(\d\d)(?!\d)"),
+    re.compile(r"(?<!\d)(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)()(?!\d)"),
+    re.compile(r"(?<!\d)(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)(?!\d)"),
+)
+
+
+def name_date(stem: str) -> Optional[datetime]:
+    """The local recording time written into a clip's filename, if any."""
+    for pattern in _NAME_DATE_RES:
+        m = pattern.search(stem)
+        if not m:
+            continue
+        try:
+            return datetime(*(int(g or 0) for g in m.groups()))
+        except ValueError:
+            continue
+    return None
+
+
 def _thumb_path(path: Path) -> Path:
     """Return cache path unique to this clip file content/version."""
     try:
@@ -701,29 +724,6 @@ async def _xdg_open(target: Path) -> None:
                     complaint or "no output")
 
 
-def _requested_audio(value, streams: int) -> Optional[tuple[int, ...]]:
-    """The audio streams a trim was asked to keep, or None for all of them.
-
-    Absent and a list naming every stream both mean "keep everything", so a
-    client that has never heard of this sends exactly what it always did and
-    gets exactly the file it always got. An empty list is a real answer: a
-    clip with its sound taken out.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, list) or not all(
-        isinstance(i, int) and not isinstance(i, bool) for i in value
-    ):
-        raise ValueError("audio must be a list of track numbers")
-    keep = tuple(sorted(set(value)))
-    if any(i < 0 or i >= streams for i in keep):
-        raise ValueError("that audio track is not in this clip")
-    return None if len(keep) == streams else keep
-
-
-def _drop_audio_args(keep: Optional[tuple[int, ...]], streams: int) -> list[str]:
-    """ffmpeg arguments that leave only *keep* of the clip's audio streams.
-
 def _default_folder_handler(env: dict[str, str]) -> str:
     """The desktop file that opens folders, e.g. ``org.kde.dolphin.desktop``."""
     try:
@@ -804,6 +804,29 @@ async def _reveal(target: Path) -> None:
                   (stderr or b"").decode(errors="replace").strip() or "no output")
     await _xdg_open(target.parent)
 
+
+def _requested_audio(value, streams: int) -> Optional[tuple[int, ...]]:
+    """The audio streams a trim was asked to keep, or None for all of them.
+
+    Absent and a list naming every stream both mean "keep everything", so a
+    client that has never heard of this sends exactly what it always did and
+    gets exactly the file it always got. An empty list is a real answer: a
+    clip with its sound taken out.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(
+        isinstance(i, int) and not isinstance(i, bool) for i in value
+    ):
+        raise ValueError("audio must be a list of track numbers")
+    keep = tuple(sorted(set(value)))
+    if any(i < 0 or i >= streams for i in keep):
+        raise ValueError("that audio track is not in this clip")
+    return None if len(keep) == streams else keep
+
+
+def _drop_audio_args(keep: Optional[tuple[int, ...]], streams: int) -> list[str]:
+    """ffmpeg arguments that leave only *keep* of the clip's audio streams.
 
     Negative maps after KEEP_ALL_STREAMS rather than one positive map per kept
     stream, so everything else that mapping carries stays exactly as it is and
@@ -1679,6 +1702,23 @@ class ShareServer:
             "playlists": self.playlists.list_playlists(),
         })
 
+    def clip_busy(self, slug: str) -> bool:
+        """Whether a trim is rewriting this clip right now."""
+        return slug in self._trimming
+
+    def clip_replaced(self, slug: str) -> None:
+        """A clip's file was rewritten in place (trimmed, or extended by a
+        merged save): drop everything cached from the old file and tell the UI.
+        Name, game, playlists and share links stay with the slug."""
+        path = self._clips.get(slug)
+        if path is None:
+            return
+        _purge_slug_thumbs(slug)
+        _purge_slug_proxies(slug)
+        _purge_clip_discord(path)
+        self._meta.pop(slug, None)
+        asyncio.create_task(self._broadcast_clip(slug, path))
+
     async def refresh_clip(self, slug: str) -> None:
         """Tell the UI a clip's details changed."""
         path = self._clips.get(slug)
@@ -1702,23 +1742,6 @@ class ShareServer:
 
     async def _api_overlay_move(self, req: web.Request) -> web.Response:
         body = await req.json()
-    def clip_busy(self, slug: str) -> bool:
-        """Whether a trim is rewriting this clip right now."""
-        return slug in self._trimming
-
-    def clip_replaced(self, slug: str) -> None:
-        """A clip's file was rewritten in place (trimmed, or extended by a
-        merged save): drop everything cached from the old file and tell the UI.
-        Name, game, playlists and share links stay with the slug."""
-        path = self._clips.get(slug)
-        if path is None:
-            return
-        _purge_slug_thumbs(slug)
-        _purge_slug_proxies(slug)
-        _purge_clip_discord(path)
-        self._meta.pop(slug, None)
-        asyncio.create_task(self._broadcast_clip(slug, path))
-
         if self.key_overlay_move_cb is None:
             return web.json_response({"ok": False})
         self.key_overlay_move_cb(bool(body.get("on")))
@@ -1742,12 +1765,22 @@ class ShareServer:
             self._meta[slug] = await _ffprobe(path)
         return self._meta[slug]
 
+    def _clip_time(self, path: Path) -> datetime:
+        """When a clip was recorded: its filename's date if that setting is on
+        and the name has one, else the file's modified time. Raises OSError
+        when the file is gone."""
+        if getattr(self.cfg.output, "date_from_filename", True):
+            named = name_date(path.stem)
+            if named is not None:
+                return named
+        return datetime.fromtimestamp(path.stat().st_mtime)
+
     def _clip_json(self, slug: str, path: Path, meta: dict) -> dict:
         try:
             st = path.stat()
             size = st.st_size
             mtime_ns = st.st_mtime_ns
-            created_at = datetime.fromtimestamp(st.st_mtime).isoformat()
+            created_at = self._clip_time(path).isoformat()
         except OSError:
             size, mtime_ns, created_at = 0, 0, ""
 
@@ -2154,11 +2187,14 @@ class ShareServer:
     # ── REST handlers ─────────────────────────────────────────────────────────
 
     async def _api_clips(self, _: web.Request) -> web.Response:
+        def _when(path: Path) -> float:
+            try:
+                return self._clip_time(path).timestamp()
+            except (OSError, OverflowError, ValueError):
+                return 0
         items = [
             (slug, path) for slug, path in sorted(
-                self._clips.items(),
-                key=lambda kv: kv[1].stat().st_mtime if kv[1].exists() else 0,
-                reverse=True,
+                self._clips.items(), key=lambda kv: _when(kv[1]), reverse=True,
             )
             if path.exists()
         ]

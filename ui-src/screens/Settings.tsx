@@ -69,7 +69,7 @@ interface DisplayInfo {
 }
 
 export function Settings() {
-  const {state, saveConfig, notify} = useStore();
+  const {state, saveConfig, notify, refreshClips} = useStore();
   const {choose, chooseCustom, chooseMatugen, seed} = useAccentChoice();
   const matugenColors = state.matugen;
   const [picking, setPicking] = useState(false);
@@ -292,6 +292,8 @@ export function Settings() {
     if (corrected) update({bufferDuration: buffer});
 
     const patch = patchFromDraft({...draft, bufferDuration: buffer});
+    const clipDatesChanged =
+      patch.output.date_from_filename !== (config?.output?.date_from_filename !== false);
     const sharingChanged =
       Number(patch.sharing.port) !== Number(config?.sharing?.port ?? 8765) ||
       Boolean(patch.sharing.cloudflare_tunnel) !== Boolean(config?.sharing?.cloudflare_tunnel !== false);
@@ -317,6 +319,8 @@ export function Settings() {
       }
       if (result.restart_required && sharingChanged) setRestartNeeded(true);
       setBaseline(JSON.stringify(patch));
+      // Clip dates and order come from the server, so fetch them again.
+      if (clipDatesChanged) void refreshClips();
     } catch (err) {
       fail(t('settings.errSave'), err);
     } finally {
@@ -418,10 +422,6 @@ export function Settings() {
             />
           </Row>
 
-          <Row label={t('settings.frameRate')} help={t('settings.frameRateHelp')}>
-            <Select
-              label={t('settings.frameRate')}
-              value={draft.fps}
           <Row
             label={t('settings.mergeOverlapping')}
             note={mergeOverlappingNote(draft)}
@@ -433,6 +433,10 @@ export function Settings() {
             />
           </Row>
 
+          <Row label={t('settings.frameRate')} help={t('settings.frameRateHelp')}>
+            <Select
+              label={t('settings.frameRate')}
+              value={draft.fps}
               onChange={fps => update({fps})}
               options={['24', '30', '50', '60', '120', '144'].map(v => [v, t('settings.fpsOption', {fps: v})] as [string, string])}
             />
@@ -705,10 +709,6 @@ export function Settings() {
             />
           </Row>
 
-          <Row label={t('sounds.label')}>
-            <SoundPackPicker value={draft.soundPack} onChange={soundPack => update({soundPack})} />
-          </Row>
-
           <Row
             label={t('settings.soundDevice')}
             note={soundDeviceNote(draft)}
@@ -719,6 +719,10 @@ export function Settings() {
               onChange={soundDevice => update({soundDevice})}
               options={soundDeviceOptions(draft.soundDevice, sources.sources)}
             />
+          </Row>
+
+          <Row label={t('sounds.label')}>
+            <SoundPackPicker value={draft.soundPack} onChange={soundPack => update({soundPack})} />
           </Row>
 
           <Row
@@ -1002,6 +1006,16 @@ export function Settings() {
               label={t('settings.autoPlaylist')}
               checked={draft.autoPlaylist}
               onChange={autoPlaylist => update({autoPlaylist})}
+            />
+          </Row>
+
+          <Row
+            label={t('settings.dateFromFilename')}
+            help={t('settings.dateFromFilenameHelp')}>
+            <Toggle
+              label={t('settings.dateFromFilename')}
+              checked={draft.dateFromFilename}
+              onChange={dateFromFilename => update({dateFromFilename})}
             />
           </Row>
 
@@ -1686,20 +1700,6 @@ function desktopSourceNote(
   return {text: t('settings.desktopSourceHelp')};
 }
 
-function clipNameNote(draft: Draft): RowNote | null {
-  const template = draft.clipNameTemplate.trim();
-  if (!template) return null;
-  const name = renderClipName(template, 4, 'Overwatch-2', new Date());
-  return name
-    ? {text: t('settings.clipFilenameNext', {name}), tone: 'accent'}
-    : {text: t('settings.clipFilenameEmpty'), tone: 'warning'};
-}
-
-/** Why the overlay is not on screen, when it should be. */
-function keyOverlayNote(state: KeyOverlayState | null, wanted: boolean): RowNote | undefined {
-  if (!wanted || !state?.error) return undefined;
-  const text = {
-    'no-layer-shell': t('settings.overlayNoLayerShell'),
 /** Whether saving re-encodes clips, which leaves nothing to merge exactly. */
 function clipsReencoded(draft: Draft): boolean {
   if (draft.audioTracks.length) {
@@ -1740,6 +1740,20 @@ function soundDeviceNote(draft: Draft): RowNote | null {
   return null;
 }
 
+function clipNameNote(draft: Draft): RowNote | null {
+  const template = draft.clipNameTemplate.trim();
+  if (!template) return null;
+  const name = renderClipName(template, 4, 'Overwatch-2', new Date());
+  return name
+    ? {text: t('settings.clipFilenameNext', {name}), tone: 'accent'}
+    : {text: t('settings.clipFilenameEmpty'), tone: 'warning'};
+}
+
+/** Why the overlay is not on screen, when it should be. */
+function keyOverlayNote(state: KeyOverlayState | null, wanted: boolean): RowNote | undefined {
+  if (!wanted || !state?.error) return undefined;
+  const text = {
+    'no-layer-shell': t('settings.overlayNoLayerShell'),
     'no-gtk': t('settings.overlayNoGtk'),
     'no-display': t('settings.overlayNoDisplay'),
     crashed: t('settings.overlayCrashed'),
