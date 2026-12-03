@@ -1417,6 +1417,8 @@ kbd {
    makes everything inside shrink or wrap instead. */
 .viewer-scrim {
   grid-template-columns: minmax(0, 880px);
+  /* A capped track sits at the start of the grid unless told otherwise. */
+  justify-content: center;
 }
 
 .viewer-stack {
