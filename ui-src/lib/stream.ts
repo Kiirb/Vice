@@ -7,16 +7,16 @@ import type {Clip} from './types';
  * Adaptive streaming for viewers who are not at the PC (vice/streams.py).
  *
  * Clips are recorded at 35 Mbit/s and up, which no upload carries, so remote
- * viewers get HLS at 1080p, 720p and 480p and hls.js picks what the line can
+ * viewers get HLS at 1080p, 720p, 480p and 360p and hls.js picks what the line can
  * take. `original` is the untouched file, for a fast connection.
  */
-export type Quality = 'auto' | '1080p' | '720p' | '480p' | 'original';
+export type Quality = 'auto' | '1080p' | '720p' | '480p' | '360p' | 'original';
 
-export const QUALITIES: readonly Quality[] = ['auto', '1080p', '720p', '480p', 'original'];
+export const QUALITIES: readonly Quality[] = ['auto', '1080p', '720p', '480p', '360p', 'original'];
 
 const QUALITY_KEY = 'vice-remote-quality';
 
-const HEIGHTS: Record<string, number> = {'1080p': 1080, '720p': 720, '480p': 480};
+const HEIGHTS: Record<string, number> = {'1080p': 1080, '720p': 720, '480p': 480, '360p': 360};
 
 export function storedQuality(): Quality {
   try {
@@ -65,9 +65,14 @@ export async function attachStream(
   if (Hls.isSupported()) {
     const hls = new Hls({
       startPosition: 0,
-      // Start from a middling guess so a slow line opens at 480p or 720p
-      // instead of stalling on 1080p first.
-      abrEwmaDefaultEstimate: 3_000_000,
+      // Start from a low guess: opening too big stalls before the player has
+      // measured anything, while opening small only costs a few blurry
+      // seconds before it steps up.
+      abrEwmaDefaultEstimate: 1_000_000,
+      // No separate bandwidth probe before the first segment: on a slow line
+      // it downloaded the first segment twice. The estimate above picks the
+      // opening size, and real downloads correct it from there.
+      testBandwidth: false,
       maxBufferLength: 30,
       // A segment the encoder has not reached yet is held back by the daemon
       // for up to a minute rather than failing.

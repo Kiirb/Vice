@@ -1314,6 +1314,7 @@ const QUALITY_LABELS: Record<Quality, string> = {
   '1080p': 'viewer.quality1080',
   '720p': 'viewer.quality720',
   '480p': 'viewer.quality480',
+  '360p': 'viewer.quality360',
   original: 'viewer.qualityOriginal',
 };
 

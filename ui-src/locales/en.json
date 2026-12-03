@@ -374,7 +374,8 @@
     "quality720": "720p (4 Mbit/s)",
     "quality480": "480p (1.5 Mbit/s)",
     "qualityOriginal": "Original file (needs a very fast connection)",
-    "qualityOriginalShort": "Orig"
+    "qualityOriginalShort": "Orig",
+    "quality360": "360p (0.7 Mbit/s)"
   },
   "trim": {
     "saved": "Clip trimmed and saved",

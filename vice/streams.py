@@ -1,8 +1,8 @@
 """Adaptive streaming copies of clips, for watching away from this PC.
 
 Clips are recorded at 35 to 150 Mbit/s, which no home upload can stream. For
-remote viewers each clip is cut into 2-second HLS segments at three sizes
-(1080p, 720p, 480p) by the GPU, and the player (hls.js) picks the size the
+remote viewers each clip is cut into 2-second HLS segments at four sizes
+(1080p, 720p, 480p, 360p) by the GPU, and the player (hls.js) picks the size the
 connection can carry, switching as it goes.
 
 The playlists are written by Vice, not by ffmpeg, and list every segment from
@@ -46,6 +46,8 @@ RENDITIONS: tuple[tuple[str, int, int, int], ...] = (
     ("1080p", 1080, 8000, 10000),
     ("720p", 720, 4000, 5000),
     ("480p", 480, 1500, 2000),
+    # For mobile data and weak Wi-Fi, where even 480p stalls.
+    ("360p", 360, 700, 900),
 )
 AUDIO_KBPS = 128
 
