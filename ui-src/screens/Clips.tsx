@@ -66,6 +66,7 @@ export function Clips() {
 
   return (
     <div className="clips">
+      <MobileBrowse />
       <header className="clips-head">
         <div className="clips-title">
           <h1>
@@ -224,6 +225,52 @@ export function Clips() {
 
       {overlays}
       {imageOverlays}
+    </div>
+  );
+}
+
+/**
+ * Search and playlists for phones. On a phone the navigation is a bottom tab
+ * bar, which has no room for either, so they sit at the top of the clip list
+ * instead. Hidden by CSS on anything wider.
+ */
+function MobileBrowse() {
+  const {state, dispatch} = useStore();
+  const {searchQuery, playlists, currentPlaylistId} = state;
+  return (
+    <div className="mobile-browse">
+      <input
+        type="search"
+        className="text-input mobile-search"
+        value={searchQuery}
+        placeholder={t('nav.search')}
+        aria-label={t('nav.search')}
+        onChange={e => dispatch({type: 'setSearch', query: e.target.value})}
+      />
+      {playlists.length ? (
+        <div className="mobile-chips" role="list">
+          <button
+            type="button"
+            role="listitem"
+            className="mobile-chip"
+            aria-current={!currentPlaylistId || undefined}
+            onClick={() => dispatch({type: 'setView', view: 'clips', playlistId: null})}>
+            {t('nav.allClips')}
+          </button>
+          {playlists.map(playlist => (
+            <button
+              key={playlist.id}
+              type="button"
+              role="listitem"
+              className="mobile-chip"
+              aria-current={currentPlaylistId === playlist.id || undefined}
+              onClick={() => dispatch({type: 'setView', view: 'clips', playlistId: playlist.id})}>
+              {playlist.emoji ? <span aria-hidden="true">{playlist.emoji} </span> : null}
+              {playlist.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
