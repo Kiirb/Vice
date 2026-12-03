@@ -199,6 +199,7 @@
   .sidenav-heading,
   .sidenav-foot,
   .nav-count,
+  .sidenav-empty,
   .nav-item > span:not(.playlist-mark) {
     display: none;
   }

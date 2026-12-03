@@ -941,9 +941,12 @@ export function Viewer(props: ViewerProps) {
                   }}>
                   {t('viewer.share')}
                 </button>
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onReveal(clip)}>
-                  {t('viewer.reveal')}
-                </button>
+                {/* Opens a folder on the PC, which a remote viewer is not at. */}
+                {atPc ? (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onReveal(clip)}>
+                    {t('viewer.reveal')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn btn-quiet btn-danger btn-sm"
