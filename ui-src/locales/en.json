@@ -365,7 +365,16 @@
     "shrink": "Back to normal size",
     "expandHint": "Fill the window (F, or double-click)",
     "shrinkHint": "Back to normal size (F, or Esc)",
-    "game": "Game"
+    "game": "Game",
+    "quality": "Quality",
+    "qualityHint": "Away from your PC, clips stream in a size your connection can carry. Auto adjusts as you watch.",
+    "qualityAuto": "Auto",
+    "qualityAutoShort": "Auto",
+    "quality1080": "1080p (8 Mbit/s)",
+    "quality720": "720p (4 Mbit/s)",
+    "quality480": "480p (1.5 Mbit/s)",
+    "qualityOriginal": "Original file (needs a very fast connection)",
+    "qualityOriginalShort": "Orig"
   },
   "trim": {
     "saved": "Clip trimmed and saved",

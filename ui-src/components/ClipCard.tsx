@@ -8,6 +8,7 @@ import {H264_SUPPORTED} from '../lib/env';
 import {clipNeedsProxy, playbackUrl} from '../lib/playback';
 import {t} from '../lib/i18n';
 import {InlineRename} from './InlineRename';
+import {useViewer} from '../state/store';
 
 /**
  * A video holds its decoded buffer for as long as a source is attached, so an
@@ -60,7 +61,11 @@ export function ClipCard({
   };
 
   const broken = clip.unreadable;
-  const canPreview = H264_SUPPORTED && !broken && !previewFailed && Boolean(clip.thumb_url);
+  // No hover preview away from the PC: it would pull the full original, tens
+  // of Mbit/s, for every card the pointer crosses.
+  const {atPc} = useViewer();
+  const canPreview =
+    atPc && H264_SUPPORTED && !broken && !previewFailed && Boolean(clip.thumb_url);
 
   useEffect(() => () => window.clearTimeout(releaseTimer.current), []);
 

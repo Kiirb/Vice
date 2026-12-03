@@ -44,6 +44,7 @@ from aiohttp import WSMsgType, web
 from . import __version__
 from . import keys as keystore
 from . import remote as remote_access
+from .streams import StreamManager
 from .editor import (DISCORD_MAX_BYTES, DISCORD_MAX_MB, DiscordTooLarge, EditorProjectStore,
                      ExportBusy, ExportManager, KeyBurn, Source, build_export_cmd,
                      canvas_for,
@@ -1306,6 +1307,7 @@ class ShareServer:
         self._local_app = web.Application(middlewares=[_local_request_guard])
         self._local_app[_SERVER_KEY] = self
         self._remote_verifier = remote_access.AccessVerifier()
+        self._streams = StreamManager(PROXY_DIR.parent)
         self._remote_tunnel = remote_access.RemoteTunnel(on_change=self._broadcast_remote_status)
         self._public_app = web.Application()
         self._local_runner: Optional[web.AppRunner] = None
@@ -1407,6 +1409,11 @@ class ShareServer:
         r.add_post("/api/clips/{slug}/open",              self._api_open)
         r.add_post("/api/clips/{slug}/copy-file",         self._api_copy_file)
         r.add_post("/api/clips/{slug}/share-link",        self._api_new_share_link)
+        r.add_post("/api/clips/{slug}/prepare-share",     self._api_prepare_share)
+        r.add_post("/api/clips/{slug}/stream",            self._api_stream)
+        # Adaptive streaming copies for remote viewing (vice/streams.py)
+        r.add_get("/hls/{sid}/{name}",                    self._hls_file)
+        r.add_get("/hls/{sid}/{variant}/{name}",          self._hls_file)
         r.add_get("/api/clips/{slug}/discord",            self._api_discord_copy)
         r.add_post("/api/clips/{slug}/frame",             self._api_save_frame)
         r.add_get("/api/clips/{slug}/audio/{index}",      self._audio_track)
@@ -1525,6 +1532,54 @@ class ShareServer:
         if self.cfg.sharing.cloudflare_tunnel:
             await self._start_tunnel(public_port)
         await self.sync_remote()
+        await asyncio.to_thread(self._streams.clean_unfinished)
+
+    # ── streaming copies (vice/streams.py) ────────────────────────────────────
+
+    def _purge_streams(self, slug: str) -> None:
+        streams = getattr(self, "_streams", None)
+        if streams is not None:
+            streams.purge_slug(slug)
+
+    async def _api_stream(self, req: web.Request) -> web.Response:
+        """Start (or find) the clip's adaptive stream and say where it is.
+        The player can load it straight away: segments not encoded yet are
+        held back until they are."""
+        slug = req.match_info["slug"]
+        path = self._clips.get(slug)
+        if not path or not path.exists():
+            raise web.HTTPNotFound()
+        try:
+            job = await self._streams.ensure(slug, path)
+        except Exception as exc:
+            log.warning("Could not start a streaming copy of %s: %s", slug, exc)
+            return web.json_response({"ok": False, "error": str(exc)}, status=422)
+        return web.json_response({"ok": True, **job.state()})
+
+    async def _hls_file(self, req: web.Request) -> web.StreamResponse:
+        name = req.match_info["name"]
+        path = await self._streams.file_for(
+            req.match_info["sid"], req.match_info.get("variant"), name)
+        if path is None:
+            raise web.HTTPNotFound()
+        if name.endswith(".m3u8"):
+            headers = {"Content-Type": "application/vnd.apple.mpegurl",
+                       "Cache-Control": "no-cache"}
+        else:
+            # A segment never changes once written; its folder is per file version.
+            headers = {"Content-Type": "video/mp2t", "Cache-Control": "private, max-age=86400"}
+        return web.FileResponse(path, headers=headers)
+
+    async def _api_prepare_share(self, req: web.Request) -> web.Response:
+        """Build the smaller copy share links serve, when the clip is shared.
+        Never on a share link's own request: a stranger must not be able to
+        make this PC encode."""
+        slug = req.match_info["slug"]
+        path = self._clips.get(slug)
+        if not path or not path.exists():
+            raise web.HTTPNotFound()
+        self._streams.prepare_share_copy(slug, path)
+        return web.json_response({"ok": True})
 
     # ── remote access (vice/remote.py) ────────────────────────────────────────
 
@@ -1633,6 +1688,9 @@ class ShareServer:
         remote_tunnel = getattr(self, "_remote_tunnel", None)
         if remote_tunnel:
             await remote_tunnel.stop()
+        streams = getattr(self, "_streams", None)
+        if streams:
+            await streams.stop()
         if self._local_runner:
             await self._local_runner.cleanup()
         if self._public_runner:
@@ -1804,6 +1862,7 @@ class ShareServer:
             return
         _purge_slug_thumbs(slug)
         _purge_slug_proxies(slug)
+        self._purge_streams(slug)
         _purge_clip_discord(path)
         self._meta.pop(slug, None)
         asyncio.create_task(self._broadcast_clip(slug, path))
@@ -2117,6 +2176,19 @@ class ShareServer:
             if served is not None:
                 return served
 
+        # Share links send the smaller share copy once it exists: originals
+        # run at 35 Mbit/s and up, more than an upload or a viewer's line
+        # carries. It is built when the clip is shared, never from here.
+        streams = getattr(self, "_streams", None)
+        if public and streams is not None:
+            small = streams.share_copy(path)
+            if small is not None:
+                return web.FileResponse(small, headers={
+                    "Content-Type": "video/mp4",
+                    "Accept-Ranges": "bytes",
+                    "Cache-Control": "no-cache",
+                })
+
         # no-cache = revalidate before reuse. Slugs are not stable identities
         # (clip numbers get reused after deletes, trims rewrite in place), so
         # a cached response may belong to a different video than the slug
@@ -2322,6 +2394,7 @@ class ShareServer:
             path.unlink()
         _purge_slug_thumbs(slug)
         _purge_slug_proxies(slug)
+        self._purge_streams(slug)
         (HIGHLIGHTS_DIR / f"{slug}.json").unlink(missing_ok=True)
         keystore.delete_sidecar(slug)
         self._meta.pop(slug, None)
@@ -2562,6 +2635,7 @@ class ShareServer:
         self._clips[new_slug] = new_path
         _purge_slug_thumbs(slug, keep=cached)
         _purge_slug_proxies(slug, keep=cached)
+        self._purge_streams(slug)
         _purge_clip_discord(path)
         for old in cached:
             try:
