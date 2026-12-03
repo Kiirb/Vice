@@ -7,7 +7,7 @@ import type {ClipActions} from '../components/ClipCard';
 import {ContextMenu} from '../components/ContextMenu';
 import {GameTagModal} from '../components/GameTagModal';
 import {Modal} from '../components/Modal';
-import {useStore} from './store';
+import {useStore, useViewer} from './store';
 import {usePlayback} from './playback';
 import {usePlaylistToggleItems} from './playlistItems';
 import {t} from '../lib/i18n';
@@ -60,6 +60,8 @@ export function useRenameClip(): (clip: Clip, name: string) => Promise<Clip | nu
 
 export function useClipActions(): {actions: ClipActions; overlays: ReactNode} {
   const {state, notify} = useStore();
+  // Copying the file and revealing it act on the PC, which a remote viewer is not at.
+  const {atPc} = useViewer();
   const {openViewer, openTrim, openShare} = usePlayback();
   const {playlists} = state;
   const playlistItems = usePlaylistToggleItems();
@@ -128,15 +130,15 @@ export function useClipActions(): {actions: ClipActions; overlays: ReactNode} {
       onShare: share,
       onShareMenu: clip => openShare(clip.slug),
       shareLabel: shareButtonLabel(discordFile),
-      onCopyFile: copyFile,
-      onReveal: reveal,
+      onCopyFile: atPc ? copyFile : undefined,
+      onReveal: atPc ? reveal : undefined,
       onDelete: setConfirmDelete,
       onRename: rename,
       onContextMenu: (clip, at) => setMenu({clip, at}),
       renamingSlug: renaming,
       onRenameDone: () => setRenaming(null),
     }),
-    [openViewer, openTrim, openShare, share, discordFile, copyFile, reveal, rename, renaming],
+    [openViewer, openTrim, openShare, share, discordFile, copyFile, reveal, rename, renaming, atPc],
   );
 
   const menuClip = menu?.clip;
@@ -159,8 +161,12 @@ export function useClipActions(): {actions: ClipActions; overlays: ReactNode} {
               disabled: !menuClip.share_url,
               onSelect: () => copyLink(menuClip),
             },
-            {id: 'copy-file', label: t('card.copyVideoShort'), onSelect: () => copyFile(menuClip)},
-            {id: 'reveal', label: t('card.reveal'), onSelect: () => reveal(menuClip)},
+            ...(atPc
+              ? [
+                  {id: 'copy-file', label: t('card.copyVideoShort'), onSelect: () => copyFile(menuClip)},
+                  {id: 'reveal', label: t('card.reveal'), onSelect: () => reveal(menuClip)},
+                ]
+              : []),
             ...(playlists.length ? [{id: 'sep-playlists', separator: true} as const] : []),
             ...playlistItems(menuClip),
             {id: 'sep-delete', separator: true},

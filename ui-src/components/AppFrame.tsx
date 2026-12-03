@@ -7,7 +7,7 @@ import {WhatsNew} from './WhatsNew';
 import {latestNotedVersion, notesFor} from '../lib/whatsNew';
 import {UpdateNotice} from './UpdateNotice';
 import {IconMinimize, IconPower} from './Icons';
-import {useStore} from '../state/store';
+import {useStore, useViewer} from '../state/store';
 import {SideNav} from './SideNav';
 import {StatusIsland} from './StatusIsland';
 import {Banners} from './Banners';
@@ -39,6 +39,7 @@ export const useHomeLayout = () => useContext(HomeLayoutContext);
 
 export function AppFrame({children}: {children: ReactNode}) {
   const {state} = useStore();
+  const {canManage} = useViewer();
   // Both of these screens have their own controls in the bottom right.
   const quitHidden = state.view === 'editor' || state.view === 'settings';
   const [tutorial, setTutorial] = useState(false);
@@ -66,7 +67,10 @@ export function AppFrame({children}: {children: ReactNode}) {
   // First run only. The flag is kept on the daemon as well as locally,
   // because the native window's localStorage does not survive a restart on
   // every QtWebEngine build, which made the tutorial reappear every launch.
+  // Not for trusted remote viewers: it walks through recording and settings,
+  // none of which they can reach.
   useEffect(() => {
+    if (!state.ready || !canManage) return;
     if (localStorage.getItem('vice_tutorial_shown')) return;
     let cancelled = false;
     void api
@@ -80,7 +84,7 @@ export function AppFrame({children}: {children: ReactNode}) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [state.ready, canManage]);
 
   // The first launch after an update shows that release's notes, once. A new
   // install skips them: the tutorial covers the same ground, and finishing it

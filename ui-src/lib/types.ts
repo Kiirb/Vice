@@ -125,6 +125,36 @@ export interface Status {
   /** Where Vice runs; nothing switches on it yet beyond the Flatpak setup. */
   platform?: PlatformInfo | null;
   voice?: VoiceState | null;
+  /** Who is using this UI. Absent from older daemons, which only served the PC itself. */
+  viewer?: Viewer;
+  remote_access?: RemoteAccessState;
+}
+
+/**
+ * `trusted` people reach the clip library remotely and nothing else; the
+ * daemon refuses their other requests, so the UI hides what would fail.
+ */
+export interface Viewer {
+  role: 'owner' | 'trusted';
+  email: string | null;
+  /** Signed in through remote access rather than sitting at the PC. */
+  remote: boolean;
+}
+
+export interface RemoteAccessState {
+  enabled: boolean;
+  url: string | null;
+  connected: boolean;
+  error: string | null;
+}
+
+export interface RemoteConfig {
+  enabled: boolean;
+  hostname: string;
+  team_domain: string;
+  audience: string;
+  owners: string[];
+  trusted: string[];
 }
 
 export interface VoiceState {
@@ -193,6 +223,8 @@ export interface Config {
     cooldown?: number;
     min_confidence?: number;
   };
+  /** Owners only: the daemon leaves it out for trusted viewers. */
+  remote?: RemoteConfig;
 }
 
 /** Every message the daemon broadcasts. */

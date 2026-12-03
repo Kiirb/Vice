@@ -16,6 +16,7 @@ depends=(
     'python-psutil'
     'python-pywebview'
     'python-tomli-w'
+    'python-cryptography'
     'python-pyqt6-webengine'
     'python-qtpy'
     'ffmpeg'

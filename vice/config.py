@@ -357,6 +357,29 @@ class VoiceConfig:
     model_path: str = ""
 
 
+# The tunnel token Cloudflare issues for the remote tunnel. Kept out of
+# config.toml in a file only the user can read, and at a fixed path so nothing
+# in Settings can point cloudflared at some other file.
+REMOTE_TOKEN_PATH = CONFIG_DIR / "remote-tunnel-token"
+
+
+@dataclass
+class RemoteConfig:
+    # Open the full control UI on `hostname` through a Cloudflare named
+    # tunnel, to the people Cloudflare Access signs in. See vice/remote.py.
+    enabled: bool = False
+    # e.g. vice.example.com, routed to this PC's control port by the tunnel.
+    hostname: str = ""
+    # The Access team domain that signs tokens, e.g. myteam.cloudflareaccess.com.
+    team_domain: str = ""
+    # The Access application's AUD tag; tokens for other apps are refused.
+    audience: str = ""
+    # Emails with full access, the same as sitting at the PC.
+    owners: list[str] = field(default_factory=list)
+    # Emails that get the clip library only: watch, edit, rename, delete.
+    trusted: list[str] = field(default_factory=list)
+
+
 @dataclass
 class Config:
     recording: RecordingConfig = field(default_factory=RecordingConfig)
@@ -369,6 +392,7 @@ class Config:
     ui: UIConfig = field(default_factory=UIConfig)
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
+    remote: RemoteConfig = field(default_factory=RemoteConfig)
 
 
 def _merge(defaults: dict, overrides: dict) -> dict:
@@ -540,6 +564,19 @@ def normalize_sharing(cfg: "Config") -> None:
     cfg.sharing.discord_max_mb = size if size in DISCORD_SIZE_CHOICES else 20
 
 
+def normalize_remote(cfg: "Config") -> None:
+    from .remote import normalize_emails, normalize_host
+    rc = cfg.remote
+    rc.enabled = bool(rc.enabled)
+    rc.hostname = normalize_host(rc.hostname)
+    rc.team_domain = normalize_host(rc.team_domain)
+    rc.audience = str(rc.audience or "").strip()
+    rc.owners = normalize_emails(rc.owners)
+    # Someone on both lists is an owner; listing them twice would only make
+    # the trusted list lie about what they can do.
+    rc.trusted = [e for e in normalize_emails(rc.trusted) if e not in rc.owners]
+
+
 def normalize_notifications(cfg: "Config") -> None:
     from .audio import normalize_pack  # audio imports nothing from config
     cfg.notifications.sound_pack = normalize_pack(cfg.notifications.sound_pack)
@@ -698,6 +735,7 @@ def load() -> Config:
         ui=UIConfig(**_known_keys(UIConfig, merged.get("ui", {}))),
         overlay=OverlayConfig(**_known_keys(OverlayConfig, merged.get("overlay", {}))),
         voice=VoiceConfig(**_known_keys(VoiceConfig, merged.get("voice", {}))),
+        remote=RemoteConfig(**_known_keys(RemoteConfig, merged.get("remote", {}))),
     )
     ensure_buffer_covers_clip_presets(cfg)
     clamp_recording_limits(cfg)
@@ -705,6 +743,7 @@ def load() -> Config:
     normalize_notifications(cfg)
     normalize_sharing(cfg)
     normalize_voice(cfg)
+    normalize_remote(cfg)
     return cfg
 
 

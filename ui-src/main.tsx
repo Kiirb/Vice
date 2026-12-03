@@ -17,7 +17,7 @@ import {initLocale, subscribeLocale, t} from './lib/i18n';
 import {setNativeTrayLabels} from './lib/env';
 import {api} from './lib/api';
 import {accentVars, resolveAccent} from './theme/viceTheme';
-import {StoreProvider, useStore} from './state/store';
+import {StoreProvider, useStore, useViewer} from './state/store';
 import {PlaybackProvider} from './state/playback';
 import {AppFrame} from './components/AppFrame';
 import {OverlayRoot} from './components/OverlayPortal';
@@ -35,6 +35,7 @@ function syncNativeTrayLabels(): void {
 function App() {
   const {state} = useStore();
   const {accent, customAccent, matugen, ready, view} = state;
+  const {canManage} = useViewer();
   // One resolve per render, shared by the theme, the ambient wash and the
   // custom properties, so a custom accent cannot be derived three times.
   const {ramp, theme} = resolveAccent(accent, customAccent, matugen);
@@ -49,12 +50,12 @@ function App() {
     } catch (err) {
       console.debug('Saving the matugen colours failed', err);
     }
-    if (state.config?.sharing?.embed_color !== ramp.base) {
+    if (canManage && state.config?.sharing?.embed_color !== ramp.base) {
       void api.saveConfig({sharing: {embed_color: ramp.base}}).catch(err =>
         console.debug('Saving the embed colour failed', err),
       );
     }
-  }, [accent, matugen, ramp.bg, ramp.base, state.config?.sharing?.embed_color]);
+  }, [accent, matugen, ramp.bg, ramp.base, state.config?.sharing?.embed_color, canManage]);
   const [, retranslate] = useState(0);
 
   useEffect(() => {
@@ -94,7 +95,7 @@ function App() {
         <div className="vice-app" style={accentVars(ramp)}>
           <OverlayRoot>
           <AppFrame>
-            <Screen view={view} />
+            <Screen view={canManage || !OWNER_VIEWS.has(view) ? view : 'clips'} />
           </AppFrame>
           </OverlayRoot>
         </div>
@@ -102,6 +103,9 @@ function App() {
     </Theme>
   );
 }
+
+/** Screens a trusted remote viewer cannot use: recording controls and settings. */
+const OWNER_VIEWS = new Set(['home', 'settings']);
 
 function Screen({view}: {view: string}) {
   if (view === 'home') return <Home />;

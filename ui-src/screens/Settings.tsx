@@ -37,6 +37,7 @@ import {AudioTracks, type AudioSource} from '../components/settings/AudioTracks'
 import {KeyPicker} from '../components/settings/KeyPicker';
 import {SoundPackPicker} from '../components/settings/SoundPackPicker';
 import {KeyCapture} from '../components/settings/KeyCapture';
+import {RemoteAccess} from '../components/settings/RemoteAccess';
 import {
   Row,
   Select,
@@ -54,6 +55,7 @@ const SECTIONS = [
   ['hotkeys', 'settings.secHotkeys'],
   ['storage', 'settings.secStorage'],
   ['sharing', 'settings.secSharing'],
+  ['remote', 'settings.secRemote'],
   ['discord', 'settings.secDiscord'],
   ['overlay', 'settings.secOverlay'],
   ['appearance', 'settings.secAppearance'],
@@ -1091,6 +1093,11 @@ export function Settings() {
               ]}
             />
           </Row>
+        </Card>
+
+        {/* ── Remote access ─────────────────────────────────────── */}
+        <Card id="remote" title={t('settings.secRemote')} register={register('remote')}>
+          <RemoteAccess />
         </Card>
 
         {/* ── Discord ───────────────────────────────────────────── */}

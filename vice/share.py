@@ -43,6 +43,7 @@ from aiohttp import WSMsgType, web
 
 from . import __version__
 from . import keys as keystore
+from . import remote as remote_access
 from .editor import (DISCORD_MAX_BYTES, DISCORD_MAX_MB, DiscordTooLarge, EditorProjectStore,
                      ExportBusy, ExportManager, KeyBurn, Source, build_export_cmd,
                      canvas_for,
@@ -1256,17 +1257,37 @@ def _is_loopback_authority(authority: str) -> bool:
         return False
 
 
+_SERVER_KEY: web.AppKey["ShareServer"] = web.AppKey("vice_share_server")
+# Who made the request (remote.Viewer); absent for local requests. RequestKey
+# arrived in aiohttp 3.12, and a plain string still works before that.
+_VIEWER_KEY = web.RequestKey("vice_viewer", object) if hasattr(web, "RequestKey") else "vice_viewer"
+
+
 @web.middleware
 async def _local_request_guard(req: web.Request, handler):
     """Keep web pages out of the control server. Listening on loopback does
     not: a page can send a plain POST here without any CORS approval and open
     a WebSocket with no same-origin rule, and a hostname rebound to 127.0.0.1
     makes this look like the page's own site. Requests with no Origin, which
-    is scripts and the CLI, are not a browser's and pass."""
+    is scripts and the CLI, are not a browser's and pass.
+
+    The one other way in is remote access (vice/remote.py): its hostname, and
+    only with a valid Cloudflare Access token for someone on Vice's lists.
+    Anything that came through Cloudflare (Cf-Ray) is held to that too,
+    whatever Host it claims."""
     host = req.headers.get("Host")
-    if host is not None and not _is_loopback_authority(host):
-        log.warning("Refused a request to the control server for host %r", host)
-        raise web.HTTPForbidden(text="This server only answers on localhost.")
+    via_cloudflare = "Cf-Ray" in req.headers
+    if via_cloudflare or (host is not None and not _is_loopback_authority(host)):
+        server = req.app.get(_SERVER_KEY)
+        viewer = await server.remote_viewer(req, host) if server else None
+        if viewer is None:
+            log.warning("Refused a request to the control server for host %r", host)
+            raise web.HTTPForbidden(text="This server only answers on localhost.")
+        if not remote_access.allowed(viewer, remote_access.route_key(req)):
+            log.warning("Refused %s %s for %s (%s)", req.method, req.path,
+                        viewer.email, viewer.role)
+            raise web.HTTPForbidden(text="Your account can't do that remotely.")
+        req[_VIEWER_KEY] = viewer
     origin = req.headers.get("Origin")
     if origin is not None and (req.method not in ("GET", "HEAD", "OPTIONS") or req.path == "/ws"):
         try:
@@ -1283,6 +1304,9 @@ class ShareServer:
     def __init__(self, cfg) -> None:
         self.cfg = cfg
         self._local_app = web.Application(middlewares=[_local_request_guard])
+        self._local_app[_SERVER_KEY] = self
+        self._remote_verifier = remote_access.AccessVerifier()
+        self._remote_tunnel = remote_access.RemoteTunnel(on_change=self._broadcast_remote_status)
         self._public_app = web.Application()
         self._local_runner: Optional[web.AppRunner] = None
         self._local_site: Optional[web.TCPSite] = None
@@ -1500,6 +1524,68 @@ class ShareServer:
 
         if self.cfg.sharing.cloudflare_tunnel:
             await self._start_tunnel(public_port)
+        await self.sync_remote()
+
+    # ── remote access (vice/remote.py) ────────────────────────────────────────
+
+    def _remote_cfg(self):
+        return getattr(self.cfg, "remote", None)
+
+    async def remote_viewer(self, req: web.Request, host: Optional[str]):
+        """The signed-in remote viewer, or None to refuse the request."""
+        rc = self._remote_cfg()
+        if rc is None or not rc.enabled or not remote_access.configured(rc):
+            return None
+        if host is None or remote_access.normalize_host(host) != rc.hostname:
+            return None
+        token = req.headers.get(remote_access.ACCESS_HEADER) or req.cookies.get("CF_Authorization")
+        if not token:
+            return None
+        try:
+            claims = await self._remote_verifier.verify(
+                token, team_domain=rc.team_domain, audience=rc.audience,
+            )
+        except remote_access.AccessDenied as exc:
+            log.warning("Refused a remote request: %s", exc)
+            return None
+        except ImportError:
+            log.error("Remote access needs the Python 'cryptography' package to check sign-ins.")
+            return None
+        email = remote_access.normalize_email(claims.get("email"))
+        role = remote_access.role_for(rc, email)
+        if role is None:
+            log.warning("Refused a remote request from %s: not on Vice's lists", email)
+            return None
+        return remote_access.Viewer(role=role, email=email, remote=True)
+
+    def remote_status(self) -> dict:
+        rc = self._remote_cfg()
+        enabled = bool(rc and rc.enabled)
+        return {
+            "enabled": enabled,
+            "url": f"https://{rc.hostname}" if rc and rc.hostname else None,
+            "connected": enabled and self._remote_tunnel.connected,
+            "error": self._remote_tunnel.error if enabled else None,
+        }
+
+    async def _broadcast_remote_status(self) -> None:
+        await self.broadcast({"type": "status", "remote_access": self.remote_status()})
+
+    async def sync_remote(self) -> None:
+        """Start or stop the remote tunnel to match the settings."""
+        from .config import REMOTE_TOKEN_PATH
+        rc = self._remote_cfg()
+        if rc is None or not rc.enabled:
+            await self._remote_tunnel.stop()
+            return
+        if not remote_access.configured(rc):
+            await self._remote_tunnel.fail(
+                "Remote access needs a hostname, an Access team domain and an audience tag.")
+            return
+        if not REMOTE_TOKEN_PATH.is_file():
+            await self._remote_tunnel.fail(f"No tunnel token at {REMOTE_TOKEN_PATH}.")
+            return
+        await self._remote_tunnel.start(str(REMOTE_TOKEN_PATH))
 
     async def _watch_matugen(self) -> None:
         """Follow matugen's output, so a new wallpaper recolours an open window."""
@@ -1544,6 +1630,9 @@ class ShareServer:
             self._tunnel_task = None
         elif getattr(self, "_tunnel_proc", None):
             await self._stop_tunnel_process(self._tunnel_proc)
+        remote_tunnel = getattr(self, "_remote_tunnel", None)
+        if remote_tunnel:
+            await remote_tunnel.stop()
         if self._local_runner:
             await self._local_runner.cleanup()
         if self._public_runner:
@@ -3143,9 +3232,14 @@ class ShareServer:
         asyncio.create_task(_exit())
         return web.json_response({"ok": True})
 
-    async def _api_get_config(self, _: web.Request) -> web.Response:
+    async def _api_get_config(self, req: web.Request) -> web.Response:
         from .config import load as load_cfg
-        return web.json_response(asdict(load_cfg()))
+        data = asdict(load_cfg())
+        viewer = req.get(_VIEWER_KEY, remote_access.LOCAL_VIEWER)
+        if not viewer.is_owner:
+            # Who else has access is the owner's business.
+            data.pop("remote", None)
+        return web.json_response(data)
 
     async def _api_get_displays(self, req: web.Request) -> web.Response:
         backend = (req.query.get("backend") or self.cfg.recording.backend or "auto").strip() or "auto"
@@ -3165,11 +3259,12 @@ class ShareServer:
         from .config import (
             Config, RecordingConfig, HotkeyConfig, OutputConfig, SharingConfig,
             DiscordConfig, DiscordCustomGame, UpdatesConfig, NotificationsConfig,
-            UIConfig, OverlayConfig, VoiceConfig,
+            UIConfig, OverlayConfig, VoiceConfig, RemoteConfig,
             clamp_recording_limits, ensure_buffer_covers_clip_presets, normalize_notifications,
             normalize_sharing,
             normalize_overlay,
             normalize_voice,
+            normalize_remote,
             normalize_clip_presets, normalize_combo, normalize_focus_blocklist,
             validate_hotkeys,
             load as load_cfg, save as save_cfg,
@@ -3265,6 +3360,10 @@ class ShareServer:
                 k: v for k, v in merged.get("voice", {}).items()
                 if k in VoiceConfig.__dataclass_fields__
             }),
+            remote=RemoteConfig(**{
+                k: v for k, v in merged.get("remote", {}).items()
+                if k in RemoteConfig.__dataclass_fields__
+            }),
         )
         try:
             validate_hotkeys(new_cfg.hotkeys)
@@ -3276,6 +3375,7 @@ class ShareServer:
         normalize_notifications(new_cfg)
         normalize_sharing(new_cfg)
         normalize_voice(new_cfg)
+        normalize_remote(new_cfg)
 
         old_cfg = copy.deepcopy(self.cfg)
         image_dir_changed = (
@@ -3301,7 +3401,7 @@ class ShareServer:
         # carry it across so self.cfg still matches what is on disk.
         # "notifications" is read each time a sound plays (#297).
         for field in ("recording", "hotkeys", "output", "sharing", "discord", "ui", "overlay",
-                      "notifications", "voice"):
+                      "notifications", "voice", "remote"):
             setattr(self.cfg, field, getattr(new_cfg, field))
 
         apply_error: str | None = None
@@ -3324,6 +3424,10 @@ class ShareServer:
         # Always persist validated settings, even when live apply fails.
         # This keeps restart-intended config changes from being lost.
         save_cfg(new_cfg)
+        try:
+            await self.sync_remote()
+        except Exception as exc:
+            log.warning("Could not apply the remote access settings: %s", exc)
 
         # Pointing Vice at a different pictures folder has to show that
         # folder's contents now, not after a restart.
@@ -3348,8 +3452,9 @@ class ShareServer:
         """How many clips are in the library right now."""
         return len(self._clips)
 
-    async def _api_status(self, _: web.Request) -> web.Response:
+    async def _api_status(self, req: web.Request) -> web.Response:
         extra = self.get_status_cb() if self.get_status_cb else {}
+        viewer = req.get(_VIEWER_KEY, remote_access.LOCAL_VIEWER)
         public_url = self.public_base_url()
         return web.json_response({
             "running":  True,
@@ -3361,6 +3466,8 @@ class ShareServer:
             "base_url": public_url,
             "public_is_tunnel": self.public_is_reachable(),
             **extra,
+            "viewer": viewer.as_json(),
+            "remote_access": self.remote_status(),
         })
 
     async def _api_trigger(self, _: web.Request) -> web.Response:

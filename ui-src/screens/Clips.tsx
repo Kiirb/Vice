@@ -1,6 +1,6 @@
 import {useState} from 'react';
 
-import {useStore} from '../state/store';
+import {useStore, useViewer} from '../state/store';
 import {useClipActions} from '../state/clipActions';
 import {useImageActions} from '../state/imageActions';
 import {api} from '../lib/api';
@@ -16,6 +16,7 @@ export function Clips() {
   const {state, dispatch, visibleClips, visibleImages, hotkey, notify, refreshPlaylists} =
     useStore();
   const {playlists, currentPlaylistId, searchQuery, recentNew, status, config} = state;
+  const {canManage} = useViewer();
 
   const playlist = currentPlaylistId
     ? (playlists.find(p => p.id === currentPlaylistId) ?? null)
@@ -91,12 +92,14 @@ export function Clips() {
           <button type="button" className="btn btn-quiet" onClick={() => setEditingPlaylist('new')}>
             {t('clips.newPlaylist')}
           </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void api.triggerClip().catch(fail(t('clips.errSaveClip')))}>
-            {t('clips.saveClip')}
-          </button>
+          {canManage ? (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void api.triggerClip().catch(fail(t('clips.errSaveClip')))}>
+              {t('clips.saveClip')}
+            </button>
+          ) : null}
         </div>
       </header>
 
