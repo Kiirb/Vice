@@ -6,7 +6,7 @@ import type {ImageActionSet} from '../components/ImageCard';
 import {ContextMenu} from '../components/ContextMenu';
 import {ImageViewer} from '../components/ImageViewer';
 import {Modal} from '../components/Modal';
-import {useStore} from './store';
+import {useStore, useViewer} from './store';
 import {t} from '../lib/i18n';
 
 /**
@@ -20,6 +20,8 @@ import {t} from '../lib/i18n';
  */
 export function useImageActions(collection?: Image[]): {actions: ImageActionSet; overlays: ReactNode} {
   const {state, visibleImages, notify, refreshImages, refreshPlaylists} = useStore();
+  // Copying, revealing and opening act on the PC, which a remote viewer is not at.
+  const {atPc} = useViewer();
   const {playlists} = state;
 
   const [viewing, setViewing] = useState<string | null>(null);
@@ -120,15 +122,15 @@ export function useImageActions(collection?: Image[]): {actions: ImageActionSet;
   const actions = useMemo<ImageActionSet>(
     () => ({
       onOpen: openImage,
-      onCopy: copy,
-      onReveal: reveal,
+      onCopy: atPc ? copy : undefined,
+      onReveal: atPc ? reveal : undefined,
       onDelete: setConfirmDelete,
       onRename: rename,
       onContextMenu: (image, at) => setMenu({image, at}),
       renamingSlug: renaming,
       onRenameDone: () => setRenaming(null),
     }),
-    [openImage, copy, reveal, rename, renaming],
+    [openImage, copy, reveal, rename, renaming, atPc],
   );
 
   const menuImage = menu?.image;
@@ -156,13 +158,17 @@ export function useImageActions(collection?: Image[]): {actions: ImageActionSet;
           items={[
             {id: 'open', label: t('images.open'), onSelect: () => openImage(menuImage)},
             {id: 'rename', label: t('card.rename'), onSelect: () => setRenaming(menuImage.slug)},
-            {id: 'copy', label: t('images.copy'), onSelect: () => copy(menuImage)},
-            {id: 'reveal', label: t('card.reveal'), onSelect: () => reveal(menuImage)},
-            {
-              id: 'open-external',
-              label: t('images.openExternally'),
-              onSelect: () => openExternally(menuImage),
-            },
+            ...(atPc
+              ? [
+                  {id: 'copy', label: t('images.copy'), onSelect: () => copy(menuImage)},
+                  {id: 'reveal', label: t('card.reveal'), onSelect: () => reveal(menuImage)},
+                  {
+                    id: 'open-external',
+                    label: t('images.openExternally'),
+                    onSelect: () => openExternally(menuImage),
+                  },
+                ]
+              : []),
             ...(playlists.length ? [{id: 'sep-playlists', separator: true} as const] : []),
             ...playlists.map(playlist => {
               const key = imageSlug(menuImage.slug);

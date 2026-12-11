@@ -15,6 +15,15 @@ import {
   videoFailureMessage,
 } from '../lib/playback';
 import {clipTitle, imageTitle, type Clip, type Highlight} from '../lib/types';
+import {
+  QUALITIES,
+  attachStream,
+  storeQuality,
+  storedQuality,
+  type Quality,
+  type StreamHandle,
+} from '../lib/stream';
+import {useViewer} from '../state/store';
 import {IconCheck, IconClose, IconExpand} from './Icons';
 import {ContextMenu} from './ContextMenu';
 import {usePlaylistToggleItems} from '../state/playlistItems';
@@ -148,6 +157,18 @@ export function Viewer(props: ViewerProps) {
   const [idle, setIdle] = useState(false);
   const [grabbing, setGrabbing] = useState(false);
   const failed = useVideoFailure(videoRef, mounted);
+  // Away from the PC the file itself is far too big to stream, so playback
+  // goes through the adaptive stream unless Original is picked.
+  const {atPc} = useViewer();
+  const [quality, setQualityState] = useState<Quality>(storedQuality);
+  const streaming = !atPc && quality !== 'original';
+  const streamRef = useRef<StreamHandle | null>(null);
+  const loadedKey = useRef('');
+  const setQuality = useCallback((next: Quality) => {
+    storeQuality(next);
+    setQualityState(next);
+    streamRef.current?.setQuality(next);
+  }, []);
   const [keysShown, setKeysShown] = useState(storedKeysShown);
   const [keyIntervals, setKeyIntervals] = useState<KeyInterval[] | null>(null);
 
@@ -174,20 +195,65 @@ export function Viewer(props: ViewerProps) {
     const video = videoRef.current;
     if (!open || !video || !clip) return;
     const src = playbackUrl(clip);
-    if (video.getAttribute('src') === src) {
+    const key = `${src}|${streaming ? 'stream' : 'file'}`;
+    if (loadedKey.current === key && video.getAttribute('src')) {
       if (!trimOpen) playQuietly(video);
       return;
     }
+    // Switching between the stream and the file of the same clip keeps the
+    // place; a different clip starts from the top and counts as a view.
+    const sameClip = loadedKey.current.startsWith(`${src}|`);
+    const resumeAt = sameClip ? video.currentTime : 0;
+    loadedKey.current = key;
+    streamRef.current?.destroy();
+    streamRef.current = null;
     video.pause();
-    video.src = src;
-    video.load();
-    setPreparing(clipNeedsProxy(clip));
-    setPosition({current: 0, duration: 0});
-    if (!trimOpen) playQuietly(video);
-    void api
-      .markViewed(clip.slug)
-      .catch(err => console.debug('Recording the view failed', err));
-  }, [clip, trimOpen, open]);
+    const resume = () => {
+      if (resumeAt > 0) seekTo(video, resumeAt);
+      if (!trimOpen) playQuietly(video);
+    };
+    const playFile = () => {
+      video.src = src;
+      video.load();
+      resume();
+    };
+    if (streaming) {
+      video.removeAttribute('src');
+      setPreparing(true);
+      void attachStream(video, clip, quality, () => {
+        // The stream broke beyond repair: the file still plays, slowly.
+        if (loadedKey.current !== key) return;
+        streamRef.current?.destroy();
+        streamRef.current = null;
+        playFile();
+      }).then(handle => {
+        if (loadedKey.current !== key) {
+          handle?.destroy();
+          return;
+        }
+        if (handle) {
+          streamRef.current = handle;
+          resume();
+        } else {
+          playFile();
+        }
+      });
+    } else {
+      video.src = src;
+      video.load();
+      setPreparing(clipNeedsProxy(clip));
+      resume();
+    }
+    if (!sameClip) {
+      setPosition({current: 0, duration: 0});
+      void api
+        .markViewed(clip.slug)
+        .catch(err => console.debug('Recording the view failed', err));
+    }
+    // quality is read only when a stream starts; changing it later goes
+    // through setQuality without reloading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip, trimOpen, open, streaming]);
 
   // The keys kept beside this clip, when there are any (#209).
   const keysSlug = clip?.keys ? clip.slug : null;
@@ -207,12 +273,17 @@ export function Viewer(props: ViewerProps) {
   // Release the decoder when the viewer goes, not merely pause it.
   useEffect(() => {
     if (open) return;
+    streamRef.current?.destroy();
+    streamRef.current = null;
+    loadedKey.current = '';
     const video = videoRef.current;
     if (!video?.getAttribute('src')) return;
     video.pause();
     video.removeAttribute('src');
     video.load();
   }, [open]);
+
+  useEffect(() => () => streamRef.current?.destroy(), []);
 
   // Applied on every render rather than only on change: attaching a new source
   // resets the element's own volume, so a clip stepped to at 20% would come
@@ -690,6 +761,7 @@ export function Viewer(props: ViewerProps) {
                   onToggleMute={toggleMuted}
                 />
                 {multiTrack ? <AudioTrackMenu audio={audio} /> : null}
+                {atPc ? null : <QualityMenu quality={quality} onChange={setQuality} />}
                 <button
                   type="button"
                   className="player-btn"
@@ -869,9 +941,12 @@ export function Viewer(props: ViewerProps) {
                   }}>
                   {t('viewer.share')}
                 </button>
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onReveal(clip)}>
-                  {t('viewer.reveal')}
-                </button>
+                {/* Opens a folder on the PC, which a remote viewer is not at. */}
+                {atPc ? (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onReveal(clip)}>
+                    {t('viewer.reveal')}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="btn btn-quiet btn-danger btn-sm"
@@ -886,6 +961,8 @@ export function Viewer(props: ViewerProps) {
         <PlayerBar
           clip={clip}
           audio={multiTrack ? audio : null}
+          quality={atPc ? null : quality}
+          onQuality={setQuality}
           paused={paused}
           current={position.current}
           duration={duration}
@@ -942,6 +1019,8 @@ export function Viewer(props: ViewerProps) {
 function PlayerBar({
   clip,
   audio,
+  quality,
+  onQuality,
   paused,
   current,
   duration,
@@ -961,6 +1040,9 @@ function PlayerBar({
   clip: Clip;
   /** Null unless the clip carries more than one recorded source. */
   audio: ClipAudio | null;
+  /** Null at the PC, where the file itself plays. */
+  quality: Quality | null;
+  onQuality: (next: Quality) => void;
   paused: boolean;
   current: number;
   duration: number;
@@ -1020,6 +1102,7 @@ function PlayerBar({
           onToggleMute={onToggleMute}
         />
         {audio ? <AudioTrackMenu audio={audio} /> : null}
+        {quality ? <QualityMenu quality={quality} onChange={onQuality} /> : null}
       </div>
 
       <div className="player-extra">
@@ -1225,6 +1308,80 @@ function AudioTrackMenu({audio}: {audio: ClipAudio}) {
 
 /** Kept in step with .track-menu in viewer.css, which the clamp above reads. */
 const TRACK_MENU_WIDTH = 230;
+
+const QUALITY_LABELS: Record<Quality, string> = {
+  auto: 'viewer.qualityAuto',
+  '1080p': 'viewer.quality1080',
+  '720p': 'viewer.quality720',
+  '480p': 'viewer.quality480',
+  '360p': 'viewer.quality360',
+  original: 'viewer.qualityOriginal',
+};
+
+/** Picture size for remote viewing, laid out like the audio track menu. */
+function QualityMenu({quality, onChange}: {quality: Quality; onChange: (q: Quality) => void}) {
+  const [at, setAt] = useState<{x: number; y: number} | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!at) return;
+    const dismiss = (e: Event) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      setAt(null);
+    };
+    const id = window.setTimeout(() => document.addEventListener('pointerdown', dismiss, true), 0);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener('pointerdown', dismiss, true);
+    };
+  }, [at]);
+
+  const openAt = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const half = TRACK_MENU_WIDTH / 2 + 8;
+    const x = Math.min(Math.max(rect.left + rect.width / 2, half), window.innerWidth - half);
+    setAt(current => (current ? null : {x, y: rect.top - 10}));
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="player-btn player-quality"
+        onClick={openAt}
+        aria-pressed={at !== null}
+        aria-haspopup="menu"
+        title={t('viewer.qualityHint')}
+        aria-label={t('viewer.quality')}>
+        <span className="mono">{quality === 'auto' ? t('viewer.qualityAutoShort') : quality === 'original' ? t('viewer.qualityOriginalShort') : quality}</span>
+      </button>
+
+      {at ? (
+        <div className="track-menu" ref={ref} style={{left: at.x, top: at.y}} role="menu">
+          <p className="track-menu-head">{t('viewer.quality')}</p>
+          {QUALITIES.map(q => (
+            <button
+              key={q}
+              type="button"
+              className="track-menu-row"
+              role="menuitemradio"
+              aria-checked={q === quality}
+              onClick={() => {
+                onChange(q);
+                setAt(null);
+              }}>
+              <span className="track-check" data-on={q === quality || undefined}>
+                {q === quality ? <IconCheck size={12} /> : null}
+              </span>
+              <span className="track-menu-label">{t(QUALITY_LABELS[q])}</span>
+            </button>
+          ))}
+          <p className="track-menu-hint">{t('viewer.qualityHint')}</p>
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 function ColorPicker({
   at,

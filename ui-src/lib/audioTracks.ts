@@ -22,6 +22,13 @@ import type {ClipAudioTrack, Clip} from './types';
 const PLAY_DRIFT = 0.25;
 /** Tighter while paused: a scrub should leave the audio where the frame is. */
 const IDLE_DRIFT = 0.06;
+/**
+ * The picture counts as stalled when its clock has not moved for this long,
+ * in milliseconds, though it is not paused. A buffering video reports
+ * paused === false the whole time it sits frozen, and the streaming player
+ * nudges its position in small steps while it waits.
+ */
+const STALL_MS = 200;
 
 /**
  * Streams the user has switched off, by index, shared across clips.
@@ -118,10 +125,24 @@ export function useExtraAudio(
   // A stream that failed for one clip says nothing about the next one.
   useEffect(() => setFailed(new Set<number>()), [slug, videoUrl]);
 
+  // The extra streams start loading once the picture has started. Fetched
+  // alongside the first video segments they split a slow connection with
+  // them, and on mobile data that held the first frame back by seconds.
+  const [pictureStarted, setPictureStarted] = useState(false);
+  useEffect(() => {
+    setPictureStarted(false);
+    const video = videoRef.current;
+    if (!active || !video) return;
+    const start = () => setPictureStarted(true);
+    if (!video.paused && video.readyState >= 3) start();
+    video.addEventListener('playing', start);
+    return () => video.removeEventListener('playing', start);
+  }, [active, slug, videoUrl, videoRef]);
+
   useEffect(() => {
     const elements = pool.current;
     const wanted = new Set(
-      active && slug && videoUrl
+      active && slug && videoUrl && pictureStarted
         ? wantedKey.split(',').filter(Boolean).map(Number)
         : [],
     );
@@ -154,7 +175,7 @@ export function useExtraAudio(
         element.load();
       }
     });
-  }, [active, slug, videoUrl, wantedKey]);
+  }, [active, slug, videoUrl, wantedKey, pictureStarted]);
 
   // Release the decoders when the surface goes for good.
   useEffect(() => {
@@ -175,6 +196,9 @@ export function useExtraAudio(
       return;
     }
     let frame = 0;
+    // When the picture's clock last moved, to tell playing from buffering.
+    let lastTime = -1;
+    let lastMove = 0;
     const tick = () => {
       frame = requestAnimationFrame(tick);
       const video = videoRef.current;
@@ -192,11 +216,31 @@ export function useExtraAudio(
       // level, and the trim window's level lives on the video's own controls,
       // which say nothing when they move.
       const {volume, muted} = levelRef.current();
-      const rolling = !video.paused && !video.ended;
-      const tolerance = rolling ? PLAY_DRIFT : IDLE_DRIFT;
+      // Rolling means the picture is really advancing, not merely unpaused.
+      // Counting a buffering video as playing let the extra tracks run on
+      // ahead of the frozen picture and get pulled back to it every quarter
+      // second, which repeated the same scrap of sound over and over.
+      const now = performance.now();
+      if (video.currentTime !== lastTime) {
+        lastTime = video.currentTime;
+        lastMove = now;
+      }
+      const rolling =
+        !video.paused &&
+        !video.ended &&
+        !video.seeking &&
+        video.readyState >= 3 &&
+        now - lastMove < STALL_MS;
       elements.forEach(element => {
         if (element.volume !== volume) element.volume = volume;
         if (element.muted !== muted) element.muted = muted;
+        // An element left playing with too little data loops its last
+        // decoded scrap on some phones, so a track that runs short waits,
+        // paused, until it has enough again. Pausing comes before aligning,
+        // so a jump to the picture's position is never heard.
+        const ready = element.readyState >= 3;
+        if ((!rolling || !ready) && !element.paused) element.pause();
+        const tolerance = rolling && !element.paused ? PLAY_DRIFT : IDLE_DRIFT;
         if (
           element.readyState >= 1 &&
           !element.seeking &&
@@ -208,12 +252,10 @@ export function useExtraAudio(
             console.debug('Aligning an audio track failed', err);
           }
         }
-        if (rolling && element.paused && element.readyState >= 2) {
+        if (rolling && ready && element.paused && !element.seeking) {
           // Not swallowed: an autoplay policy refusing this is the one failure
           // that looks exactly like the bug this whole module fixes.
           void element.play().catch(err => console.debug('An audio track would not start', err));
-        } else if (!rolling && !element.paused) {
-          element.pause();
         }
       });
     };

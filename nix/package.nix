@@ -53,6 +53,7 @@ python3Packages.buildPythonApplication rec {
     aiohttp
     click
     tomli-w
+    cryptography
     psutil
     pywebview
   ] ++ lib.optionals withQtWebEngine [ pyqt6 pyqt6-webengine qtpy ];

@@ -1,6 +1,6 @@
 import {useState} from 'react';
 
-import {useStore} from '../state/store';
+import {useStore, useViewer} from '../state/store';
 import {api} from '../lib/api';
 import {usePlaylistDropTarget} from '../lib/clipDrag';
 import {formatDuration} from '../lib/format';
@@ -37,6 +37,9 @@ const NAV: {view: ViewName; labelKey: string; Icon: typeof IconHome}[] = [
   {view: 'about', labelKey: 'nav.about', Icon: IconAbout},
 ];
 
+/** Hidden from trusted remote viewers, who can't use recording or settings. */
+const OWNER_ONLY = new Set<ViewName>(['home', 'settings']);
+
 /* Emoji a game playlist would actually reach for. Deliberately not the generic
    smiley and thumbs-up set: each of these has to read as a kind of game at
    15px in a sidebar. */
@@ -59,6 +62,8 @@ export function SideNav({
   const [editing, setEditing] = useState<Playlist | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Playlist | null>(null);
   const {view, currentPlaylistId, searchQuery, playlists, clips, images, config} = state;
+  const {canManage} = useViewer();
+  const nav = canManage ? NAV : NAV.filter(item => !OWNER_ONLY.has(item.view));
 
   const buffer = config?.recording?.buffer_duration as number | undefined;
 
@@ -84,7 +89,7 @@ export function SideNav({
       </div>
 
       <ul className="sidenav-list">
-        {NAV.map(({view: target, labelKey, Icon}) => {
+        {nav.map(({view: target, labelKey, Icon}) => {
           const active = view === target && !(target === 'clips' && currentPlaylistId);
           return (
             <li key={target}>

@@ -16,6 +16,8 @@ dependencies = [
     "tomli-w>=1.0.0",
     "psutil>=5.9.0",
     "pywebview>=5.0",
+    # Checks Cloudflare Access sign-ins for remote access (vice/remote.py).
+    "cryptography>=3.4",
 ]
 
 [project.optional-dependencies]

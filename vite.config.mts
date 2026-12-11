@@ -3,8 +3,8 @@ import react from '@vitejs/plugin-react-swc';
 
 // share.py serves UI assets through _resolve_ui_asset, which rejects any name
 // containing a path separator and only knows the fonts/styles/scripts kinds.
-// So the build has to emit exactly two flat, unhashed files. No code
-// splitting, no hashed chunks, no emitted sub-assets.
+// Chunks must be flat (no path separator) and have stable names (no hash).
+// hls.js is split to scripts/hls.js so it is not bundled for local users.
 export default defineConfig({
   plugins: [react()],
   build: {
@@ -17,9 +17,10 @@ export default defineConfig({
     rollupOptions: {
       input: 'ui-src/main.tsx',
       output: {
-        codeSplitting: false,
         entryFileNames: 'scripts/app.js',
         assetFileNames: 'styles/app.css',
+        chunkFileNames: 'scripts/[name].js',
+        manualChunks: (id) => id.includes('hls.js') ? 'hls' : undefined,
       },
     },
   },

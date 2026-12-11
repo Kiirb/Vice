@@ -26,7 +26,7 @@ export function connectWs(onMessage: (msg: WsMessage) => void): () => void {
   const open = () => {
     if (closed) return;
     try {
-      socket = new WebSocket(`ws://${location.host}/ws`);
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       socket.onmessage = event => {
         try {
           const msg = JSON.parse(event.data as string) as WsMessage;

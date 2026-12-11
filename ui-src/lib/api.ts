@@ -156,6 +156,13 @@ export const api = {
     request<void>(`/api/clips/${enc(slug)}/highlights/${enc(id)}`, {method: 'DELETE'}),
 
   triggerClip: () => post<void>('/api/trigger'),
+  /** Start (or find) the clip's adaptive stream for remote viewing. */
+  stream: (slug: string) =>
+    post<{ok: boolean; url?: string; done?: boolean; progress?: number; error?: string}>(
+      `/api/clips/${enc(slug)}/stream`,
+    ),
+  /** Build the smaller copy share links serve. Fire and forget. */
+  prepareShare: (slug: string) => post<{ok: boolean}>(`/api/clips/${enc(slug)}/prepare-share`),
 
   playlists: async () => (await request<{playlists: Playlist[]}>('/api/playlists')).playlists,
   createPlaylist: (body: unknown) =>

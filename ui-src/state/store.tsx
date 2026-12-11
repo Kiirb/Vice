@@ -684,3 +684,18 @@ export function useStore(): Store {
   if (!store) throw new Error('useStore was called outside the provider');
   return store;
 }
+
+/**
+ * What this viewer may do. `canManage` is false for trusted remote viewers,
+ * who get the clip library but not settings or the recorder. `atPc` is false
+ * for anyone signed in remotely: revealing a file or copying it to the
+ * clipboard happens on the PC, not on their device.
+ */
+export function useViewer(): {canManage: boolean; atPc: boolean; email: string | null} {
+  const viewer = useStore().state.status.viewer;
+  return {
+    canManage: viewer?.role !== 'trusted',
+    atPc: !viewer?.remote,
+    email: viewer?.email ?? null,
+  };
+}

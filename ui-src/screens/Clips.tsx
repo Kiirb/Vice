@@ -1,10 +1,11 @@
-import {useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 
-import {useStore} from '../state/store';
+import {useStore, useViewer} from '../state/store';
 import {useClipActions} from '../state/clipActions';
 import {useImageActions} from '../state/imageActions';
 import {api} from '../lib/api';
 import {t} from '../lib/i18n';
+import {type Clip} from '../lib/types';
 import {ClipCard} from '../components/ClipCard';
 import {ImageCard} from '../components/ImageCard';
 import {ContextMenu} from '../components/ContextMenu';
@@ -13,9 +14,10 @@ import {Modal} from '../components/Modal';
 import {IconMore, IconWarning} from '../components/Icons';
 
 export function Clips() {
-  const {state, dispatch, visibleClips, visibleImages, hotkey, notify, refreshPlaylists} =
+  const {state, dispatch, visibleClips, visibleImages, hotkey, notify, refreshClips, refreshPlaylists} =
     useStore();
   const {playlists, currentPlaylistId, searchQuery, recentNew, status, config} = state;
+  const {canManage} = useViewer();
 
   const playlist = currentPlaylistId
     ? (playlists.find(p => p.id === currentPlaylistId) ?? null)
@@ -29,6 +31,66 @@ export function Clips() {
   const [editingPlaylist, setEditingPlaylist] = useState<'new' | 'edit' | null>(null);
   const [confirmPlaylistDelete, setConfirmPlaylistDelete] = useState(false);
   const [playlistMenu, setPlaylistMenu] = useState<{x: number; y: number} | null>(null);
+
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmDeleteMany, setConfirmDeleteMany] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const toggleSelect = useCallback(
+    (clip: Clip) =>
+      setSelected(prev => {
+        const next = new Set(prev);
+        if (next.has(clip.slug)) next.delete(clip.slug);
+        else next.add(clip.slug);
+        return next;
+      }),
+    [],
+  );
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false);
+    setSelected(new Set());
+  }, []);
+
+  const selectAll = useCallback(
+    () => setSelected(new Set(visibleClips.map(c => c.slug))),
+    [visibleClips],
+  );
+
+  const deleteSelected = useCallback(async () => {
+    setDeleting(true);
+    setConfirmDeleteMany(false);
+    const slugs = [...selected];
+    let failed = 0;
+    for (const slug of slugs) {
+      try {
+        await api.deleteClip(slug);
+      } catch {
+        failed++;
+      }
+    }
+    await refreshClips();
+    exitSelectMode();
+    setDeleting(false);
+    const deleted = slugs.length - failed;
+    if (deleted > 0) {
+      notify({
+        kind: 'info',
+        title: t('clips.manyClipsDeleted', {count: deleted}),
+        tone: 'neutral',
+        holdMs: 3500,
+      });
+    }
+    if (failed > 0) {
+      notify({kind: 'error', title: t('clips.errDeleteMany'), tone: 'error', holdMs: 7000});
+    }
+  }, [selected, exitSelectMode, notify, refreshClips]);
+
+  const selectActions = useMemo(
+    () => (selectMode ? {...actions, onSelect: toggleSelect, onContextMenu: undefined} : actions),
+    [selectMode, actions, toggleSelect],
+  );
 
   const fail = (title: string) => (err: Error) =>
     notify({kind: 'error', title, detail: err.message, tone: 'error', holdMs: 7000});
@@ -65,6 +127,7 @@ export function Clips() {
 
   return (
     <div className="clips">
+      <MobileBrowse />
       <header className="clips-head">
         <div className="clips-title">
           <h1>
@@ -88,15 +151,29 @@ export function Clips() {
               <IconMore size={16} />
             </button>
           ) : null}
-          <button type="button" className="btn btn-quiet" onClick={() => setEditingPlaylist('new')}>
-            {t('clips.newPlaylist')}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void api.triggerClip().catch(fail(t('clips.errSaveClip')))}>
-            {t('clips.saveClip')}
-          </button>
+          {!selectMode ? (
+            <button type="button" className="btn btn-quiet" onClick={() => setEditingPlaylist('new')}>
+              {t('clips.newPlaylist')}
+            </button>
+          ) : null}
+          {!selectMode && visibleClips.length > 0 ? (
+            <button type="button" className="btn btn-quiet" onClick={() => setSelectMode(true)}>
+              {t('clips.select')}
+            </button>
+          ) : null}
+          {selectMode ? (
+            <button type="button" className="btn btn-quiet" onClick={exitSelectMode}>
+              {t('clips.selectDone')}
+            </button>
+          ) : null}
+          {canManage && !selectMode ? (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void api.triggerClip().catch(fail(t('clips.errSaveClip')))}>
+              {t('clips.saveClip')}
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -123,15 +200,37 @@ export function Clips() {
         </p>
       ) : null}
 
+      {selectMode && count > 0 ? (
+        <div className="clips-select-bar">
+          <span className="clips-select-count">
+            {t('clips.selectedCount', {count: selected.size})}
+          </span>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            onClick={selected.size === count ? () => setSelected(new Set()) : selectAll}>
+            {selected.size === count ? t('clips.deselectAll') : t('clips.selectAll')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger-solid"
+            disabled={selected.size === 0 || deleting}
+            onClick={() => setConfirmDeleteMany(true)}>
+            {t('clips.deleteSelected', {count: selected.size})}
+          </button>
+        </div>
+      ) : null}
+
       {count > 0 ? (
         <div className="clip-grid">
           {visibleClips.map(clip => (
             <ClipCard
               key={clip.slug}
               clip={clip}
-              draggable
+              draggable={!selectMode}
               isNew={recentNew.includes(clip.slug)}
-              actions={actions}
+              actions={selectActions}
+              selected={selected.has(clip.slug)}
             />
           ))}
         </div>
@@ -219,8 +318,77 @@ export function Clips() {
         </p>
       </Modal>
 
+      <Modal
+        open={confirmDeleteMany}
+        title={t('clips.confirmDeleteManyTitle', {count: selected.size})}
+        onClose={() => setConfirmDeleteMany(false)}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => setConfirmDeleteMany(false)}>
+              {t('common.keepIt')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-solid"
+              onClick={() => void deleteSelected()}>
+              {t('common.delete')}
+            </button>
+          </>
+        }>
+        <p>{t('clips.confirmDeleteManyBody', {count: selected.size})}</p>
+      </Modal>
+
       {overlays}
       {imageOverlays}
+    </div>
+  );
+}
+
+/**
+ * Search and playlists for phones. On a phone the navigation is a bottom tab
+ * bar, which has no room for either, so they sit at the top of the clip list
+ * instead. Hidden by CSS on anything wider.
+ */
+function MobileBrowse() {
+  const {state, dispatch} = useStore();
+  const {searchQuery, playlists, currentPlaylistId} = state;
+  return (
+    <div className="mobile-browse">
+      <input
+        type="search"
+        className="text-input mobile-search"
+        value={searchQuery}
+        placeholder={t('nav.search')}
+        aria-label={t('nav.search')}
+        onChange={e => dispatch({type: 'setSearch', query: e.target.value})}
+      />
+      {playlists.length ? (
+        <div className="mobile-chips" role="list">
+          <button
+            type="button"
+            role="listitem"
+            className="mobile-chip"
+            aria-current={!currentPlaylistId || undefined}
+            onClick={() => dispatch({type: 'setView', view: 'clips', playlistId: null})}>
+            {t('nav.allClips')}
+          </button>
+          {playlists.map(playlist => (
+            <button
+              key={playlist.id}
+              type="button"
+              role="listitem"
+              className="mobile-chip"
+              aria-current={currentPlaylistId === playlist.id || undefined}
+              onClick={() => dispatch({type: 'setView', view: 'clips', playlistId: playlist.id})}>
+              {playlist.emoji ? <span aria-hidden="true">{playlist.emoji} </span> : null}
+              {playlist.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

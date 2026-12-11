@@ -26,6 +26,9 @@ export async function copyShareLink(
     });
     return;
   }
+  // Share links serve a smaller copy once it exists; start it now, while the
+  // link is on its way to someone.
+  void api.prepareShare(clip.slug).catch(err => console.debug('Preparing the share copy failed', err));
   if (!(await copyToClipboard(clip.share_url))) {
     onManualCopy(clip.share_url);
     return;

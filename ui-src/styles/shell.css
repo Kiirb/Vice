@@ -199,6 +199,7 @@
   .sidenav-heading,
   .sidenav-foot,
   .nav-count,
+  .sidenav-empty,
   .nav-item > span:not(.playlist-mark) {
     display: none;
   }
@@ -654,4 +655,135 @@
   font-size: 11px;
   line-height: 1.5;
   color: var(--color-text-disabled);
+}
+
+/* ── phones: bottom tab bar ─────────────────────────────────────── */
+
+/* A side rail eats a fifth of a phone screen, so under 600px the navigation
+   becomes a tab bar along the bottom, the way phone apps do it. Playlists and
+   search move to the top of the clip list (.mobile-browse in clips.css), and
+   the brand, buffer readout and help buttons are dropped. */
+.mobile-browse {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .frame {
+    grid-template-columns: minmax(0, 1fr);
+    --vice-tabbar-h: calc(58px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .frame-content {
+    padding: 76px var(--spacing-4) calc(var(--vice-tabbar-h) + var(--spacing-5));
+  }
+
+  .sidenav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    height: var(--vice-tabbar-h);
+    padding: 4px 6px env(safe-area-inset-bottom, 0px);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--color-background-popover) 92%, transparent);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 -1px 0 var(--color-border), 0 -10px 30px rgba(0, 0, 0, 0.35);
+  }
+
+  .sidenav-brand,
+  .sidenav-heading,
+  .sidenav-playlists,
+  .sidenav-foot {
+    display: none;
+  }
+
+  .sidenav-list {
+    flex: 1;
+    display: flex;
+    flex-direction: row;
+    justify-content: space-around;
+    gap: 2px;
+    margin: 0;
+  }
+
+  .sidenav-list > li {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .sidenav-list > li {
+    display: flex;
+    align-items: center;
+  }
+
+  .nav-item {
+    height: 46px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 0;
+    border-radius: var(--radius-element);
+    font-size: 11px;
+    text-align: center;
+  }
+
+  /* The 900px rule hides the labels; a tab bar wants them back, small. */
+  .nav-item > span:not(.playlist-mark):not(.nav-count) {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .island {
+    top: 12px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .mobile-browse {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2);
+  }
+
+  .mobile-search {
+    width: 100%;
+  }
+
+  .mobile-chips {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 calc(-1 * var(--spacing-4));
+    padding: 2px var(--spacing-4);
+  }
+
+  .mobile-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-chip {
+    flex: none;
+    padding: 7px 12px;
+    border: none;
+    border-radius: var(--radius-full);
+    background: var(--color-overlay-hover);
+    color: var(--color-text-secondary);
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .mobile-chip[aria-current] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
 }

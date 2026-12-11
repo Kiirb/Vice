@@ -1023,3 +1023,21 @@ select option {
   border-left: 8px solid currentColor;
 }
 
+
+/* Remote access: the link with its buttons, and the section's own save. */
+.remote-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.remote-link code {
+  overflow-wrap: anywhere;
+  opacity: 0.85;
+}
+.remote-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+}
