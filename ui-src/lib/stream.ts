@@ -1,5 +1,3 @@
-import Hls from 'hls.js/light';
-
 import {api} from './api';
 import type {Clip} from './types';
 
@@ -62,6 +60,7 @@ export async function attachStream(
     return null;
   }
 
+  const {default: Hls} = await import('hls.js/light');
   if (Hls.isSupported()) {
     const hls = new Hls({
       startPosition: 0,
