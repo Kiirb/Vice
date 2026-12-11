@@ -383,6 +383,84 @@
   outline-offset: 3px;
 }
 
+/* ── multi-select mode ──────────────────────────────────────────── */
+
+/* Toolbar that appears above the grid while selecting */
+.clips-select-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-element);
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.clips-select-count {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+/* Checkbox ring shown in the top-left corner of every thumb during select mode */
+.clip-select-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+/* Filled check when the card is selected */
+.clip-card[data-selected] .clip-select-check {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+/* The checkmark tick drawn with a pseudo-element */
+.clip-card[data-selected] .clip-select-check::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  width: 5px;
+  height: 9px;
+  border: 2px solid var(--color-on-accent);
+  border-top: none;
+  border-left: none;
+  transform: rotate(45deg);
+}
+
+/* In select mode, cards get a subtle ring when hovered */
+.clip-card[data-select-mode]:hover {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-element);
+}
+
+.clip-card[data-selected] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-element);
+}
+
+/* Suppress hover-preview cursor when selecting */
+.clip-card[data-select-mode] {
+  cursor: pointer;
+}
+
+.clip-card[data-select-mode][draggable='false'] {
+  cursor: pointer;
+}
+
 /* Heading over the screenshots inside an open playlist. A playlist holds both
    kinds, and without a label the two grids run together as one. */
 .clips-section {

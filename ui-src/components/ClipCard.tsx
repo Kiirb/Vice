@@ -36,6 +36,8 @@ export interface ClipActions {
   /** Set by the context menu to open this card's rename field. */
   renamingSlug?: string | null;
   onRenameDone?: () => void;
+  /** When set, the grid is in multi-select mode: clicking the card toggles it. */
+  onSelect?: (clip: Clip) => void;
 }
 
 export function ClipCard({
@@ -43,11 +45,14 @@ export function ClipCard({
   isNew,
   actions = {},
   draggable,
+  selected,
 }: {
   clip: Clip;
   isNew?: boolean;
   actions?: ClipActions;
   draggable?: boolean;
+  /** Whether this card is selected in multi-select mode. */
+  selected?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const releaseTimer = useRef<number | undefined>(undefined);
@@ -112,19 +117,27 @@ export function ClipCard({
     .filter(Boolean)
     .join(' · ');
 
+  const selectMode = Boolean(actions.onSelect);
+
   return (
     <article
       className="clip-card"
       data-broken={broken || undefined}
-      draggable={draggable && !renaming}
+      data-selected={selected || undefined}
+      data-select-mode={selectMode || undefined}
+      draggable={draggable && !renaming && !selectMode}
       onDragStart={e => startClipDrag(e, clip)}
       onDragEnd={endClipDrag}
       onContextMenu={e => {
-        if (!actions.onContextMenu) return;
+        if (selectMode || !actions.onContextMenu) return;
         e.preventDefault();
         actions.onContextMenu(clip, {x: e.clientX, y: e.clientY});
       }}
       onClick={e => {
+        if (selectMode) {
+          actions.onSelect?.(clip);
+          return;
+        }
         // The whole card opens the clip, not just the thumbnail. Anything that
         // already does something of its own is left alone: the action row, the
         // rename field, and the title, which takes a double-click to rename and
@@ -137,10 +150,11 @@ export function ClipCard({
       <button
         type="button"
         className="clip-thumb"
-        onClick={() => actions.onOpen?.(clip)}
-        onPointerEnter={attachPreview}
-        onPointerLeave={releasePreview}
-        aria-label={t('card.openTitle', {name: clipTitle(clip)})}>
+        onClick={selectMode ? () => actions.onSelect?.(clip) : () => actions.onOpen?.(clip)}
+        onPointerEnter={selectMode ? undefined : attachPreview}
+        onPointerLeave={selectMode ? undefined : releasePreview}
+        aria-label={t('card.openTitle', {name: clipTitle(clip)})}
+        aria-pressed={selectMode ? (selected ?? false) : undefined}>
         {clip.thumb_url ? (
           <img src={clip.thumb_url} loading="lazy" alt="" draggable={false} />
         ) : (
@@ -166,6 +180,8 @@ export function ClipCard({
           ) : null}
           {isNew ? <span className="clip-badge clip-badge-new">{t('common.new')}</span> : null}
         </span>
+
+        {selectMode ? <span className="clip-select-check" aria-hidden="true" /> : null}
 
         {clip.duration && !broken ? (
           <span className="clip-duration">{formatDuration(Math.round(clip.duration), true)}</span>

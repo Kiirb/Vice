@@ -52,7 +52,32 @@
     "imagesHeading": {
       "one": "{count} screenshot",
       "other": "{count} screenshots"
-    }
+    },
+    "select": "Select",
+    "selectDone": "Done",
+    "selectAll": "Select all",
+    "deselectAll": "Deselect all",
+    "selectedCount": {
+      "one": "{count} selected",
+      "other": "{count} selected"
+    },
+    "deleteSelected": {
+      "one": "Delete clip",
+      "other": "Delete {count} clips"
+    },
+    "confirmDeleteManyTitle": {
+      "one": "Delete this clip?",
+      "other": "Delete {count} clips?"
+    },
+    "confirmDeleteManyBody": {
+      "one": "1 clip will be removed from disk. This cannot be undone.",
+      "other": "{count} clips will be removed from disk. This cannot be undone."
+    },
+    "manyClipsDeleted": {
+      "one": "1 clip deleted",
+      "other": "{count} clips deleted"
+    },
+    "errDeleteMany": "Could not delete all clips"
   },
   "home": {
     "greetingMorning": "Good morning",
