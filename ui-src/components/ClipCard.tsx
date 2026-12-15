@@ -151,7 +151,7 @@ export function ClipCard({
       <button
         type="button"
         className="clip-thumb"
-        onClick={selectMode ? () => actions.onSelect?.(clip) : () => actions.onOpen?.(clip)}
+        onClick={selectMode ? undefined : () => actions.onOpen?.(clip)}
         onPointerEnter={selectMode ? undefined : attachPreview}
         onPointerLeave={selectMode ? undefined : releasePreview}
         aria-label={t('card.openTitle', {name: clipTitle(clip)})}
@@ -231,7 +231,7 @@ export function ClipCard({
           {clip.views ? <span className="clip-views">{t('card.views', {count: clip.views})}</span> : null}
         </div>
 
-        {hasActions(actions) ? (
+        {hasActions(actions) && !selectMode ? (
           <div className="clip-actions">
             {actions.onTrim ? (
               <IconButton label={t('card.trim')} onClick={() => actions.onTrim?.(clip)}>
