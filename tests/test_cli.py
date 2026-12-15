@@ -65,16 +65,19 @@ class CliVersionTests(unittest.TestCase):
             pyproject["tool"]["setuptools"]["dynamic"]["version"]["attr"],
             "vice.__version__",
         )
+        # This fork versions its builds upstream.N (2.21.2.1); the packaging
+        # files describe upstream's release and keep the first three parts.
+        packaged = ".".join(__version__.split(".")[:3])
         # PKGBUILD/.SRCINFO are a separate ecosystem; this catches drift.
-        self.assertIn(f"pkgver={__version__}", pkgbuild)
-        self.assertIn(f"pkgver = {__version__}", srcinfo)
+        self.assertIn(f"pkgver={packaged}", pkgbuild)
+        self.assertIn(f"pkgver = {packaged}", srcinfo)
         # The Flatpak's newest release entry is what Flatpak front ends show
         # as its version, so it moves with every release too.
         metainfo = (repo_root / "packaging" / "flatpak"
                     / "io.github.splitshotz.Vice.metainfo.xml").read_text()
         newest = re.search(r'<release version="([^"]+)"', metainfo)
         self.assertIsNotNone(newest, "metainfo has no <release> entry")
-        self.assertEqual(newest.group(1), __version__)
+        self.assertEqual(newest.group(1), packaged)
 
 
 class StartCommandTests(unittest.TestCase):
