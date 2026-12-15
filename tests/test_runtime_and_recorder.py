@@ -3720,6 +3720,21 @@ class UpdateNoticeTests(unittest.IsolatedAsyncioTestCase):
             # every launch.
             self.assertIn("checked_at", cache.load())
 
+    async def test_a_cache_from_another_repository_is_refetched(self) -> None:
+        from vice import __version__, updates as up
+
+        with tempfile.TemporaryDirectory() as tmp:
+            daemon = self._daemon()
+            cache = up.UpdateCache(Path(tmp) / "update.json")
+            cache.save({"version": self._bump(__version__), "url": "https://upstream",
+                        "notes": [], "checked_at": time.time()})
+            with mock.patch.object(up, "UpdateCache", return_value=cache):
+                with mock.patch.object(up, "fetch_latest", return_value=None) as fetch:
+                    found = await daemon.run_update_check()
+            fetch.assert_called_once()
+            self.assertIsNone(found)
+            self.assertEqual(cache.load().get("source"), up.RELEASE_REPO)
+
     async def test_a_fresh_cache_is_not_refetched(self) -> None:
         from vice import __version__, updates as up
         from vice.main import ViceDaemon
@@ -3728,7 +3743,8 @@ class UpdateNoticeTests(unittest.IsolatedAsyncioTestCase):
             daemon = self._daemon()
             cache = up.UpdateCache(Path(tmp) / "update.json")
             cache.save({"version": self._bump(__version__), "url": "https://x",
-                        "notes": [], "checked_at": time.time()})
+                        "notes": [], "checked_at": time.time(),
+                        "source": up.RELEASE_REPO})
             with mock.patch.object(up, "UpdateCache", return_value=cache):
                 with mock.patch.object(up, "fetch_latest") as fetch:
                     with mock.patch.object(

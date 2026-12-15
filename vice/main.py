@@ -1554,8 +1554,13 @@ class ViceDaemon:
 
     # ── update check ─────────────────────────────────────────────────────────
 
-    def _update_install_hint(self) -> dict:
+    def _update_install_hint(self, wheel: Optional[str] = None) -> dict:
         """How this machine should update, so the notice can say it exactly."""
+        # A venv of its own (the dev build) installs the fork's release wheel.
+        # Checked first: the AUR package may still be installed alongside it.
+        if wheel and not in_vice_flatpak() and sys.prefix != sys.base_prefix:
+            return {"method": "wheel",
+                    "command": updates.wheel_upgrade_command(wheel, sys.executable)}
         if in_vice_flatpak():
             return {"method": "flatpak", "command": f"flatpak update {VICE_FLATPAK_ID}"}
         if _installed_via_aur():
@@ -1572,17 +1577,23 @@ class ViceDaemon:
         leave the last known answer in place."""
         cache = updates.UpdateCache()
         stored = cache.load()
+        # A cache filled from another repository's releases says nothing
+        # about this one's.
+        if stored.get("source") != updates.RELEASE_REPO:
+            stored, force = {}, True
         if force or cache.stale():
             fetched = await asyncio.to_thread(updates.fetch_latest, stored.get("etag"))
             if fetched:
                 stored = dict(fetched, checked_at=time.time())
             else:
                 stored["checked_at"] = time.time()
+                stored["source"] = updates.RELEASE_REPO
             cache.save(stored)
 
         found = updates.available(stored)
         if found:
-            found["install"] = await asyncio.to_thread(self._update_install_hint)
+            found["install"] = await asyncio.to_thread(
+                self._update_install_hint, found.get("wheel"))
         self._update = found
         if found and self.share:
             await self.share.broadcast(dict(found, type="update_available"))

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shlex
 import time
 from pathlib import Path
 from typing import Optional
@@ -22,8 +23,12 @@ from .runtime import actual_home_dir
 
 log = logging.getLogger("vice.updates")
 
-RELEASES_URL = "https://api.github.com/repos/splitshotz/Vice/releases/latest"
-RELEASE_PAGE = "https://github.com/splitshotz/Vice/releases/latest"
+# This fork publishes its own releases: each one is an upstream release with
+# the fork's changes merged in, versioned upstream.N (2.21.2.1), plus a wheel.
+# .github/workflows/sync-upstream.yml makes them.
+RELEASE_REPO = "Kiirb/Vice"
+RELEASES_URL = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
+RELEASE_PAGE = f"https://github.com/{RELEASE_REPO}/releases/latest"
 CACHE_PATH = actual_home_dir() / ".local" / "share" / "vice" / "update.json"
 
 # One check a day. The unauthenticated GitHub limit is 60/hour per IP, so
@@ -117,8 +122,31 @@ def fetch_latest(etag: Optional[str] = None, timeout: float = 8.0) -> Optional[d
         "version": version,
         "url": data.get("html_url") or RELEASE_PAGE,
         "notes": summarize_notes(data.get("body") or ""),
+        "wheel": wheel_url(data.get("assets")),
+        "source": RELEASE_REPO,
         "etag": new_etag,
     }
+
+
+def wheel_url(assets: object) -> Optional[str]:
+    """Download URL of the release's wheel, or None when it has none."""
+    if not isinstance(assets, list):
+        return None
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get("name") or "")
+        url = asset.get("browser_download_url")
+        if name.endswith(".whl") and isinstance(url, str) and url.startswith("https://"):
+            return url
+    return None
+
+
+def wheel_upgrade_command(wheel: str, python: str, service: str = "vice.service") -> str:
+    """Shell command that installs *wheel* into *python*'s environment and
+    restarts the user service so the new code runs."""
+    return (f"{shlex.quote(python)} -m pip install --upgrade {shlex.quote(wheel)}"
+            f" && systemctl --user restart {shlex.quote(service)}")
 
 
 class UpdateCache:
@@ -158,8 +186,11 @@ def available(cache: dict, installed: str = __version__) -> Optional[dict]:
     version = str(cache.get("version") or "")
     if not is_newer(version, installed):
         return None
-    return {
+    found = {
         "version": version,
         "url": cache.get("url") or RELEASE_PAGE,
         "notes": list(cache.get("notes") or []),
     }
+    if cache.get("wheel"):
+        found["wheel"] = cache["wheel"]
+    return found

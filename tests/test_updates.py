@@ -116,6 +116,40 @@ class FetchTests(unittest.TestCase):
             self.assertIsNone(updates.fetch_latest())
 
 
+    def test_finds_the_wheel_asset(self) -> None:
+        payload = {"tag_name": "v2.21.2.1", "draft": False, "prerelease": False,
+                   "assets": [
+                       {"name": "vice-2.21.2.1.tar.gz",
+                        "browser_download_url": "https://example/vice.tar.gz"},
+                       {"name": "vice-2.21.2.1-py3-none-any.whl",
+                        "browser_download_url": "https://example/vice.whl"},
+                   ]}
+        with mock.patch.object(updates, "urlopen", return_value=self._resp(payload)):
+            got = updates.fetch_latest()
+        self.assertEqual(got["wheel"], "https://example/vice.whl")
+        self.assertEqual(got["source"], updates.RELEASE_REPO)
+
+    def test_no_wheel_asset(self) -> None:
+        self.assertIsNone(updates.wheel_url(None))
+        self.assertIsNone(updates.wheel_url([{"name": "Vice.flatpak",
+                                              "browser_download_url": "https://x/f"}]))
+        self.assertIsNone(updates.wheel_url([{"name": "a.whl",
+                                              "browser_download_url": "http://x/a.whl"}]))
+
+
+class WheelCommandTests(unittest.TestCase):
+    def test_quotes_paths_and_restarts(self) -> None:
+        cmd = updates.wheel_upgrade_command("https://e/v.whl", "/home/a b/venv/bin/python")
+        self.assertEqual(cmd, "'/home/a b/venv/bin/python' -m pip install --upgrade "
+                              "https://e/v.whl && systemctl --user restart vice.service")
+
+    def test_fork_build_versions_compare(self) -> None:
+        self.assertTrue(updates.is_newer("2.21.2.1", "2.21.2"))
+        self.assertTrue(updates.is_newer("2.21.2.2", "2.21.2.1"))
+        self.assertTrue(updates.is_newer("2.21.3", "2.21.2.4"))
+        self.assertFalse(updates.is_newer("2.21.2", "2.21.2.1"))
+
+
 class CacheTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -145,6 +179,11 @@ class AvailableTests(unittest.TestCase):
             installed="2.4.0")
         self.assertEqual(got, {"version": "2.5.0", "url": "https://example/rel",
                                "notes": ["a"]})
+
+    def test_carries_the_wheel(self) -> None:
+        got = updates.available({"version": "2.5.0.1", "wheel": "https://e/v.whl"},
+                                installed="2.5.0")
+        self.assertEqual(got["wheel"], "https://e/v.whl")
 
     def test_nothing_to_report(self) -> None:
         self.assertIsNone(updates.available({}, installed="2.4.0"))

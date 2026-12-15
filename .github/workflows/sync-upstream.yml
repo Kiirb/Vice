@@ -1,0 +1,236 @@
+name: sync-upstream
+
+# Keeps this fork on top of upstream releases. Every few hours it looks at
+# the latest splitshotz/Vice release; when that tag is not merged into main
+# yet, it merges it, has Claude resolve any conflicts, rebuilds the UI bundle,
+# runs the tests and publishes a fork release versioned upstream.N
+# (v2.21.2.1) with a wheel attached. The dev build's update check
+# (vice/updates.py) reads those releases.
+#
+# Anything that goes wrong opens an issue and pushes nothing to main.
+#
+# Secrets:
+#   SYNC_TOKEN               fine-grained PAT for this repo: Contents, Workflows,
+#                            Issues read/write. GITHUB_TOKEN cannot push a merge
+#                            that touches upstream's workflow files.
+#   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (or set ANTHROPIC_API_KEY)
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      release_anyway:
+        description: Publish a fork release of main even if upstream has nothing new
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  UPSTREAM: splitshotz/Vice
+
+jobs:
+  sync:
+    if: github.repository == 'Kiirb/Vice'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: Look for a new upstream release
+        id: plan
+        run: |
+          git config user.name "vice-sync[bot]"
+          git config user.email "vice-sync@users.noreply.github.com"
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+
+          tag="$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)"
+          git fetch --no-tags upstream "+refs/tags/$tag:refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor "$tag" HEAD; then
+            echo "Upstream $tag is already merged."
+            echo "merge=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Upstream $tag is new."
+            echo "merge=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge upstream
+        id: merge
+        if: steps.plan.outputs.merge == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          if git merge --no-ff --no-commit "$TAG"; then
+            echo "conflicts=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The version line always conflicts once the fork has released; the
+          # release step below sets it again. The bundle is rebuilt from the
+          # merged sources, so either side will do as a placeholder.
+          for f in vice/__init__.py vice/ui/scripts/app.js vice/ui/styles/app.css; do
+            if git diff --name-only --diff-filter=U | grep -qx "$f"; then
+              git checkout --theirs -- "$f" && git add -- "$f"
+            fi
+          done
+          left="$(git diff --name-only --diff-filter=U)"
+          if [ -z "$left" ]; then
+            echo "conflicts=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Conflicts:"; echo "$left"
+            echo "conflicts=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.plan.outputs.merge == 'true' || inputs.release_anyway
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        if: steps.plan.outputs.merge == 'true' || inputs.release_anyway
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install build and test dependencies
+        if: steps.plan.outputs.merge == 'true' || inputs.release_anyway
+        run: |
+          npm ci
+          python -m pip install --upgrade pip build
+          pip install -r requirements.txt
+
+      - name: Resolve conflicts with Claude
+        if: steps.merge.outputs.conflicts == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.SYNC_TOKEN }}
+          claude_args: >-
+            --max-turns 150
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git checkout --ours:*),Bash(git checkout --theirs:*),Bash(npx tsc:*),Bash(npm run build:*),Bash(npm run typecheck:*),Bash(python -m unittest:*),Bash(grep:*),Bash(sed -n:*)"
+          prompt: |
+            This repository is a fork of ${{ env.UPSTREAM }}. A merge of upstream
+            release ${{ steps.plan.outputs.tag }} into the fork's main is in progress
+            and has conflicts (see `git status`). Resolve every conflicted file.
+
+            Rules:
+            - Keep both sides. "ours" (HEAD) holds the fork's own features; "theirs"
+              is upstream's release. Nothing either side added may be lost. Where
+              upstream restructured code that the fork also changed, take upstream's
+              structure and re-apply the fork's change inside it (find what the fork
+              changed with `git diff $(git merge-base HEAD MERGE_HEAD) HEAD -- <file>`).
+            - Where upstream deliberately removed something that the fork merely
+              kept (not changed), follow upstream.
+            - Do not edit vice/__init__.py, vice/ui/scripts/app.js or
+              vice/ui/styles/app.css; they are handled outside this step.
+            - `git add` each file once it is resolved. Do not commit, do not
+              run `git merge --abort`, do not push.
+            - Then check your work: `npx tsc --noEmit`, `npm run build`, and
+              `python -m unittest discover -s tests`. Fix what the merge broke
+              until all three pass.
+
+      - name: Commit the merge
+        if: steps.plan.outputs.merge == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Files are still unmerged"; git diff --name-only --diff-filter=U; exit 1
+          fi
+          if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- . ':!*.md'; then
+            echo "::error::Conflict markers left in the tree"; exit 1
+          fi
+          git add -A
+          git commit -q -m "Merge upstream $TAG"
+
+      - name: Rebuild the UI bundle and test
+        if: steps.plan.outputs.merge == 'true' || inputs.release_anyway
+        run: |
+          npx tsc --noEmit
+          npm run build
+          python -m unittest discover -s tests
+          git add -A vice/ui
+          git diff --cached --quiet || git commit -q -m "Rebuild the UI bundle"
+
+      - name: Set the fork version
+        id: version
+        if: steps.plan.outputs.merge == 'true' || inputs.release_anyway
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          MERGED: ${{ steps.plan.outputs.merge }}
+        run: |
+          current="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' vice/__init__.py)"
+          base="${TAG#v}"
+          if [ "$MERGED" = true ] || [ "${current%.*}" != "$base" ]; then
+            version="$base.1"
+          else
+            version="$base.$(( ${current##*.} + 1 ))"
+          fi
+          # A fourth part only ever counts fork builds on top of upstream.
+          case "$version" in *.*.*.*) ;; *) echo "::error::bad version $version"; exit 1 ;; esac
+          sed -i "s/^__version__ = .*/__version__ = \"$version\"/" vice/__init__.py
+          git commit -q -am "Release $version"
+          git tag -a "v$version" -m "Vice $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Push
+        if: steps.version.outputs.version
+        run: git push --atomic origin main "v${{ steps.version.outputs.version }}"
+
+      - name: Publish the release
+        if: steps.version.outputs.version
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m build --wheel --outdir dist
+          {
+            gh release view "$TAG" -R "$UPSTREAM" --json body -q .body
+            echo
+            echo "---"
+            echo "Fork build of upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG)" \
+                 "with this fork's changes, from $(git rev-parse --short HEAD)."
+          } > notes.md
+          gh release create "v$VERSION" dist/*.whl \
+            --title "Vice $VERSION" --notes-file notes.md --verify-tag --latest
+
+      - name: Report a failure
+        if: failure()
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Upstream sync failed for ${TAG:-the latest release}"
+          # Keep what was resolved so it can be finished by hand.
+          if [ -n "$TAG" ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            git add -A && git commit -q -m "WIP: merge upstream $TAG (unfinished)" || true
+          fi
+          if [ -n "$TAG" ] && ! git diff --quiet origin/main HEAD; then
+            git push -f origin "HEAD:refs/heads/sync/$TAG" && branch="sync/$TAG"
+          fi
+          body="The sync run failed: $RUN"
+          [ -n "${branch:-}" ] && body="$body
+
+          The merge as far as it got is on branch \`$branch\`."
+          existing="$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
