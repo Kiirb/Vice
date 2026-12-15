@@ -43,6 +43,8 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+      # gh would otherwise pick the parent repository, since this is a fork.
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +62,14 @@ jobs:
           tag="$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)"
           git fetch --no-tags upstream "+refs/tags/$tag:refs/tags/$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          # A tag pushed by an earlier run whose release step failed.
+          current="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' vice/__init__.py)"
+          if git rev-parse -q --verify "refs/tags/v$current" >/dev/null &&
+             ! gh release view "v$current" >/dev/null 2>&1; then
+            echo "v$current is tagged but has no release yet."
+            echo "unpublished=$current" >> "$GITHUB_OUTPUT"
+          fi
 
           if git merge-base --is-ancestor "$tag" HEAD; then
             echo "Upstream $tag is already merged."
@@ -193,12 +203,19 @@ jobs:
         if: steps.version.outputs.version
         run: git push --atomic origin main "v${{ steps.version.outputs.version }}"
 
+      - uses: actions/setup-python@v5
+        if: steps.plan.outputs.unpublished && !steps.version.outputs.version
+        with:
+          python-version: "3.13"
+
       - name: Publish the release
-        if: steps.version.outputs.version
+        if: steps.version.outputs.version || steps.plan.outputs.unpublished
         env:
           TAG: ${{ steps.plan.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version || steps.plan.outputs.unpublished }}
         run: |
+          git checkout -q "v$VERSION"
+          python -m pip install -q build
           python -m build --wheel --outdir dist
           {
             gh release view "$TAG" -R "$UPSTREAM" --json body -q .body
