@@ -55,6 +55,7 @@ export interface Draft {
 
   clipKey: string;
   screenshotKey: string;
+  controllerClip: string;
   keyOverlayKey: string;
   keyOverlay: boolean;
   keyOverlayPosition: string;
@@ -184,6 +185,7 @@ export function draftFromConfig(config: Config): Draft {
     // No default. An unset screenshot key means no screenshot key, and
     // inventing one here would bind a hotkey nobody asked for.
     screenshotKey: str(h.screenshot, ''),
+    controllerClip: str(h.controller_clip, ''),
     keyOverlayKey: str(h.key_overlay, ''),
     keyOverlay: Boolean(ov.keys),
     keyOverlayPosition: str(ov.keys_position, 'bottom-left'),
@@ -284,6 +286,7 @@ export function patchFromDraft(draft: Draft): Record<string, Record<string, unkn
     hotkeys: {
       clip: draft.clipKey,
       screenshot: draft.screenshotKey.trim(),
+      controller_clip: draft.controllerClip.trim(),
       key_overlay: draft.keyOverlayKey.trim(),
       clip_presets: draft.clipPresets
         .map(p => ({key: p.key.trim(), duration: Number(p.duration) || 60}))

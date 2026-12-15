@@ -48,6 +48,7 @@ from .config import (
     save as save_config,
 )
 from .hotkey import HotkeyListener, can_access_hotkeys, list_available_keys
+from .gamepad import GamepadListener
 from .keys import KeyRing, load_sidecar as load_key_sidecar, save_sidecar as save_key_sidecar
 from .media import cleanup_temp_files, probe_media
 from .overlay_host import KeyOverlayHost
@@ -197,6 +198,9 @@ class ViceDaemon:
         audio.set_output_device(self.cfg.notifications.sound_device)
         self.recorder = create_recorder(self.cfg)
         self.hotkeys  = HotkeyListener()
+        # Controller combos clip alongside the keyboard hotkey, not instead.
+        self.gamepads = GamepadListener()
+        self.gamepads.suppressed = self._hotkeys_suppressed
         self.share:   Optional[ShareServer] = None
         # Keyboard visualiser (#209): the ring holds the overlay's keys for
         # clips, the host runs the on-screen panel. Both idle until enabled.
@@ -298,6 +302,7 @@ class ViceDaemon:
             self.share.apply_config_cb = self._apply_live_config
             self.share.key_overlay_move_cb = self.key_overlay.set_moving
             self.share.install_gsr_cb = self._install_gsr
+            self.share.capture_controller_cb = self.gamepads.capture
             try:
                 await self.share.start()
             except Exception:
@@ -335,6 +340,10 @@ class ViceDaemon:
             except Exception as exc:
                 log.debug("Hotkey listener did not stop cleanly: %s", exc)
             try:
+                await self.gamepads.stop()
+            except Exception as exc:
+                log.debug("Controller listener did not stop cleanly: %s", exc)
+            try:
                 await self.recorder.stop()
             except Exception as exc:
                 log.debug("Recorder did not stop cleanly: %s", exc)
@@ -353,6 +362,7 @@ class ViceDaemon:
         try:
             await self.hotkeys.start()
             self.hotkeys_available = self.hotkeys.available
+            await self.gamepads.start()
         except Exception as exc:
             log.error("Vice daemon failed during startup: %s", exc)
             log.exception("Startup traceback")
@@ -1108,6 +1118,12 @@ class ViceDaemon:
 
             self.hotkeys.on(overlay_key, _toggle_overlay)
 
+        # Controller combo: same clip as the main key. Suppression is checked
+        # by the listener itself.
+        self.gamepads.clear_bindings()
+        if self.cfg.hotkeys.controller_clip:
+            self.gamepads.on(self.cfg.hotkeys.controller_clip, self._handle_clip_hotkey)
+
     async def _apply_live_config(self) -> None:
         """Apply config changes and restart recorder when recording settings changed."""
         async with self._config_apply_lock:
@@ -1538,6 +1554,7 @@ class ViceDaemon:
             **self._session_fields(),
             "clip_key":         self.cfg.hotkeys.clip,
             "hotkeys_available": self.hotkeys_available,
+            "controllers":      self.gamepads.connected if hasattr(self, "gamepads") else [],
             "disk":             self._disk_stats(),
             # None unless a newer release is known, so a UI opened long after
             # the check still learns about it.
@@ -1681,6 +1698,11 @@ class ViceDaemon:
             await self.hotkeys.stop()
         except Exception as exc:
             log.warning("Hotkey stop failed during shutdown: %s", exc)
+
+        try:
+            await self.gamepads.stop()
+        except Exception as exc:
+            log.warning("Controller listener stop failed during shutdown: %s", exc)
 
         if self.share:
             try:

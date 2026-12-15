@@ -271,6 +271,10 @@
     "levelsHelp": "Volume of each track, applied when a clip is saved.",
     "levelsHelpMix": "Volume of each track in saved clips."
   },
+  "controllerCapture": {
+    "pressButtons": "Press buttons on your controller",
+    "setButtons": "Set buttons"
+  },
   "keyCapture": {
     "pressKey": "Press a key",
     "setKey": "Set key"
@@ -1026,6 +1030,12 @@
     "screenshotKeyHelp": "Saves a picture of your screen to Images and copies it to the clipboard.",
     "screenshotKeyNow": "Screenshots are on {key}",
     "screenshotKeyCleared": "Screenshot key cleared",
+    "controllerClip": "Controller clip buttons",
+    "controllerClipHelp": "Clip from a game controller by pressing a button, or holding several together. Works alongside the clip key and saves the same length.",
+    "controllerClipNow": "Controller clips on {buttons}",
+    "controllerClipCleared": "Controller buttons cleared",
+    "controllerNone": "No controller detected. Plug one in and it is picked up within a few seconds.",
+    "controllerTimeout": "No controller buttons pressed",
     "clearKey": "Clear",
     "imageDirectory": "Image folder",
     "imageDirectoryHelp": "Where screenshots are saved.",

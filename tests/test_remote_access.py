@@ -162,6 +162,7 @@ class RoutePermissionTests(unittest.TestCase):
         ("POST", "/api/config"),
         ("POST", "/api/update/check"),
         ("POST", "/api/trigger"),
+        ("POST", "/api/controller/capture"),
         ("POST", "/api/quit"),
         ("POST", "/api/sounds/preview"),
         ("POST", "/api/sounds/try"),
@@ -267,6 +268,7 @@ class RemoteGuardTests(unittest.IsolatedAsyncioTestCase):
     async def test_trusted_people_cannot_reach_settings_or_the_pc(self) -> None:
         for method, path in (("POST", "/api/config"), ("POST", "/api/uninstall"),
                              ("POST", "/api/trigger"), ("POST", "/api/quit"),
+        ("POST", "/api/controller/capture"),
                              ("POST", "/api/clips/x/reveal"), ("GET", "/api/displays")):
             with self.subTest(path=path):
                 resp = await self.client.request(

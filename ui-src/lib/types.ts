@@ -103,6 +103,8 @@ export interface Status {
   /** Seconds the active session has been recording, from the daemon. */
   session_elapsed?: number;
   hotkeys_available: boolean;
+  /** Names of the game controllers the daemon is reading. */
+  controllers?: string[];
   /** False while the recorder is down, paired with recorder_error (#156). */
   ready: boolean;
   recorder_error: string | null;

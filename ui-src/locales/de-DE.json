@@ -221,6 +221,10 @@
     },
     "turnBackOn": "Schalte oben Desktop-Audio wieder ein, um sie zu behalten."
   },
+  "controllerCapture": {
+    "pressButtons": "Tasten am Controller drücken",
+    "setButtons": "Tasten festlegen"
+  },
   "keyCapture": {
     "pressKey": "Taste drücken",
     "setKey": "Taste festlegen"
@@ -836,6 +840,12 @@
     "screenshotKeyHelp": "Speichert den Bildschirminhalt als Bild im Bereich „Bilder“. Standardmäßig nicht belegt. Screenshots landen zusätzlich in der Zwischenablage.",
     "screenshotKeyNow": "Screenshots liegen auf {key}",
     "screenshotKeyCleared": "Screenshot-Taste entfernt",
+    "controllerClip": "Controller-Clip-Tasten",
+    "controllerClipHelp": "Clippe mit einem Gamecontroller, indem du eine Taste drückst oder mehrere zusammen hältst. Funktioniert zusätzlich zur Clip-Taste und speichert dieselbe Länge.",
+    "controllerClipNow": "Controller clippt mit {buttons}",
+    "controllerClipCleared": "Controller-Tasten entfernt",
+    "controllerNone": "Kein Controller erkannt. Schließ einen an, er wird innerhalb weniger Sekunden erkannt.",
+    "controllerTimeout": "Keine Controller-Tasten gedrückt",
     "clearKey": "Entfernen",
     "imageDirectory": "Bilderordner",
     "imageDirectoryHelp": "Hier werden Screenshots abgelegt. Sie liegen getrennt von den Clips, damit ein Bildbetrachter nicht einen Ordner voller Videodateien indiziert.",

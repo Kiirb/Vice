@@ -39,6 +39,8 @@ export const api = {
   status: () => request<Status>('/api/status'),
 
   getConfig: () => request<Config>('/api/config'),
+  /** Waits (up to 10 s) for a button combo on a controller; combo is null on timeout. */
+  captureController: () => post<{ok: boolean; combo: string | null}>('/api/controller/capture'),
   /**
    * Returns a result, not the config: `applied` is false when the change was
    * stored but could not take effect on the running recorder, and

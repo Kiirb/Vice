@@ -1371,6 +1371,8 @@ class ShareServer:
         self.key_overlay_move_cb: Optional[Callable[[bool], None]] = None
         # Starts installing the GSR Flatpak (Vice Flatpak only); False when it cannot.
         self.install_gsr_cb: Optional[Callable[[], bool]] = None
+        # Waits for a button combo on a controller, for Settings; None on timeout.
+        self.capture_controller_cb: Optional[Callable[[float], Coroutine]] = None
 
         self._setup_local_routes()
         self._setup_public_routes()
@@ -1452,6 +1454,7 @@ class ShareServer:
         r.add_get("/api/status",               self._api_status)
         r.add_post("/api/update/check",         self._api_check_update)
         r.add_post("/api/trigger",             self._api_trigger)
+        r.add_post("/api/controller/capture",  self._api_controller_capture)
         r.add_post("/api/quit",                self._api_quit)
         r.add_post("/api/sounds/preview",      self._api_preview_sound)
         r.add_post("/api/sounds/try",          self._api_try_sound)
@@ -3340,6 +3343,7 @@ class ShareServer:
             normalize_voice,
             normalize_remote,
             normalize_clip_presets, normalize_combo, normalize_focus_blocklist,
+            normalize_controller_combo,
             validate_hotkeys,
             load as load_cfg, save as save_cfg,
         )
@@ -3381,6 +3385,7 @@ class ShareServer:
         hotkeys_raw["screenshot"] = normalize_combo(shot) if shot else None
         toggle = str(hotkeys_raw.get("key_overlay") or "").strip()
         hotkeys_raw["key_overlay"] = normalize_combo(toggle) if toggle else None
+        hotkeys_raw["controller_clip"] = normalize_controller_combo(hotkeys_raw.get("controller_clip"))
         try:
             hotkeys_raw["clip_presets"] = normalize_clip_presets(
                 hotkeys_raw.get("clip_presets", []),
@@ -3548,6 +3553,13 @@ class ShareServer:
         if self.trigger_clip_cb:
             asyncio.create_task(self.trigger_clip_cb())
         return web.json_response({"ok": True})
+
+    async def _api_controller_capture(self, _: web.Request) -> web.Response:
+        """Hold until the next button or combo on a controller (10 s max)."""
+        if not self.capture_controller_cb:
+            return web.json_response({"ok": False, "error": "unavailable"}, status=503)
+        combo = await self.capture_controller_cb(10.0)
+        return web.json_response({"ok": True, "combo": combo})
 
     async def _api_check_update(self, _: web.Request) -> web.Response:
         """Check now, ignoring the daily interval. Returns the newer release

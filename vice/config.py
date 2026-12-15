@@ -193,6 +193,10 @@ class HotkeyConfig:
     screenshot: Optional[str] = None
     # Optional: show or hide the keyboard overlay.
     key_overlay: Optional[str] = None
+    # Optional: clip from a game controller, as a "+"-joined set of evdev
+    # button names held together, e.g. "BTN_SELECT+BTN_TR". Works alongside
+    # the keyboard clip key and saves the same clip_duration.
+    controller_clip: Optional[str] = None
     # Additional clip hotkeys with their own durations.
     clip_presets: list[HotkeyClipPreset] = field(default_factory=list)
     # Ignore Vice's hotkeys while one of these apps is focused, for games that
@@ -455,6 +459,14 @@ def normalize_clip_presets(raw, *, strict: bool = False) -> list[HotkeyClipPrese
             continue
         presets.append(HotkeyClipPreset(key=key, duration=duration))
     return presets
+
+
+def normalize_controller_combo(raw) -> Optional[str]:
+    """Canonical controller combo, or None when unset. Lazy import: gamepad
+    pulls in evdev, which config loading should not depend on."""
+    from .gamepad import normalize_button_combo
+    combo = normalize_button_combo(raw if isinstance(raw, str) else "")
+    return combo or None
 
 
 def normalize_focus_blocklist(raw) -> list[str]:
@@ -729,6 +741,7 @@ def load() -> Config:
     hotkeys_raw["disable_while_focused"] = normalize_focus_blocklist(
         hotkeys_raw.get("disable_while_focused")
     )
+    hotkeys_raw["controller_clip"] = normalize_controller_combo(hotkeys_raw.get("controller_clip"))
 
     cfg = Config(
         recording=RecordingConfig(**_known_keys(RecordingConfig, merged.get("recording", {}))),

@@ -3,7 +3,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {KineticTitle} from '../components/KineticTitle';
 import {api} from '../lib/api';
 import type {KeyOverlayState} from '../lib/types';
-import {formatLengthLong} from '../lib/format';
+import {buttonComboLabel, formatLengthLong} from '../lib/format';
 import {availableLocales, currentLocale, setLocale, t, tNode} from '../lib/i18n';
 import {inputGroupFix} from '../lib/inputGroup';
 import {LOCALE_LABELS, type LocaleName} from '../locales';
@@ -39,6 +39,7 @@ import {AudioTracks, type AudioSource} from '../components/settings/AudioTracks'
 import {KeyPicker} from '../components/settings/KeyPicker';
 import {SoundPackPicker} from '../components/settings/SoundPackPicker';
 import {KeyCapture} from '../components/settings/KeyCapture';
+import {ControllerCapture} from '../components/settings/ControllerCapture';
 import {RemoteAccess} from '../components/settings/RemoteAccess';
 import {
   Row,
@@ -826,6 +827,49 @@ export function Settings() {
                     );
                   }}
                 />
+              </Row>
+              <Row
+                immediate
+                label={t('settings.controllerClip')}
+                note={
+                  status.controllers && status.controllers.length === 0
+                    ? {text: t('settings.controllerNone'), tone: 'warning' as const}
+                    : null
+                }
+                help={t('settings.controllerClipHelp')}
+              >
+                <div className="key-pair">
+                  <ControllerCapture
+                    value={draft.controllerClip}
+                    onTimeout={() =>
+                      notify({kind: 'error', title: t('settings.controllerTimeout'), tone: 'error', holdMs: 4000})
+                    }
+                    onCapture={(controllerClip) => {
+                      update({controllerClip});
+                      void persistNow(
+                        {hotkeys: {controller_clip: controllerClip}},
+                        () => say(t('settings.controllerClipNow', {buttons: buttonComboLabel(controllerClip)})),
+                        t('settings.errSaveKey'),
+                      );
+                    }}
+                  />
+                  {draft.controllerClip ? (
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      onClick={() => {
+                        update({controllerClip: ''});
+                        void persistNow(
+                          {hotkeys: {controller_clip: ''}},
+                          () => say(t('settings.controllerClipCleared')),
+                          t('settings.errSaveKey'),
+                        );
+                      }}
+                    >
+                      {t('settings.clearKey')}
+                    </button>
+                  ) : null}
+                </div>
               </Row>
               <Row immediate label={t('settings.screenshotKey')}>
                 <div className="key-pair">

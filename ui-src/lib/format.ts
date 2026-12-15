@@ -76,6 +76,35 @@ export function comboLabel(combo: string): string {
     .join('+');
 }
 
+const BUTTON_LABELS: Record<string, string> = {
+  BTN_SOUTH: 'A / ✕',
+  BTN_EAST: 'B / ○',
+  BTN_NORTH: 'X / △',
+  BTN_WEST: 'Y / □',
+  BTN_TL: 'LB',
+  BTN_TR: 'RB',
+  BTN_TL2: 'LT',
+  BTN_TR2: 'RT',
+  BTN_SELECT: 'Select',
+  BTN_START: 'Start',
+  BTN_MODE: 'Guide',
+  BTN_THUMBL: 'L3',
+  BTN_THUMBR: 'R3',
+  BTN_DPAD_UP: 'D-pad ↑',
+  BTN_DPAD_DOWN: 'D-pad ↓',
+  BTN_DPAD_LEFT: 'D-pad ←',
+  BTN_DPAD_RIGHT: 'D-pad →',
+};
+
+/** "BTN_SELECT+BTN_TR" → "Select + RB". Unknown buttons keep a tidied evdev name. */
+export function buttonComboLabel(combo: string): string {
+  return combo
+    .split('+')
+    .filter(Boolean)
+    .map(b => BUTTON_LABELS[b] ?? b.replace(/^BTN_/, '').replace(/_/g, ' '))
+    .join(' + ');
+}
+
 /** Takes the daemon's ISO timestamps, which carry no timezone suffix. */
 export function relativeTime(isoTimestamp: string | null | undefined): string {
   if (!isoTimestamp) return '';
