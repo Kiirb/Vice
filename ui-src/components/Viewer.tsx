@@ -24,7 +24,7 @@ import {
   type StreamHandle,
 } from '../lib/stream';
 import {useViewer} from '../state/store';
-import {IconCheck, IconClose, IconExpand} from './Icons';
+import {IconCheck, IconChevronDown, IconClose, IconExpand} from './Icons';
 import {ContextMenu} from './ContextMenu';
 import {usePlaylistToggleItems} from '../state/playlistItems';
 import {GameTagModal} from './GameTagModal';
@@ -41,7 +41,7 @@ const DEFAULT_HIGHLIGHT_COLOR = DEFAULT_MARK_COLOR;
 export interface ViewerProps {
   /** The clip on screen, or null when the viewer is closed. */
   clip: Clip | null;
-  /** Every clip, in order, which is what prev and next walk. */
+  /** The clips prev and next walk: the list the viewer was opened from. */
   clips: Clip[];
   highlights: Highlight[];
   onHighlightsChange: (next: Highlight[]) => void;
@@ -930,17 +930,27 @@ export function Viewer(props: ViewerProps) {
                 <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onTrim(clip)}>
                   {t('viewer.trim')}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-sm"
-                  title={props.shareLabel}
-                  onClick={() => props.onShare(clip)}
-                  onContextMenu={e => {
-                    e.preventDefault();
-                    props.onShareMenu(clip);
-                  }}>
-                  {t('viewer.share')}
-                </button>
+                <span className="share-actions">
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    title={props.shareLabel}
+                    onClick={() => props.onShare(clip)}
+                    onContextMenu={e => {
+                      e.preventDefault();
+                      props.onShareMenu(clip);
+                    }}>
+                    {t('viewer.share')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    title={t('viewer.shareTitle')}
+                    aria-label={t('viewer.shareTitle')}
+                    onClick={() => props.onShareMenu(clip)}>
+                    <IconChevronDown />
+                  </button>
+                </span>
                 {/* Opens a folder on the PC, which a remote viewer is not at. */}
                 {atPc ? (
                   <button type="button" className="btn btn-quiet btn-sm" onClick={() => props.onReveal(clip)}>

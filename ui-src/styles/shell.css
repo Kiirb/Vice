@@ -1,4 +1,4 @@
-/* The window frame, navigation, status island and banners. Screens bring
+/* The window frame, navigation, status bar and banners. Screens bring
    their own styles; everything here is chrome. */
 
 .frame {
@@ -260,183 +260,122 @@
 
 /* ── content region ─────────────────────────────────────────────── */
 
+.frame-main {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
 .frame-content {
   position: relative;
   min-width: 0;
   overflow-y: auto;
-  /* Room for the island, which floats over the top of this column. */
-  padding: 80px var(--spacing-6) var(--spacing-6);
+  padding: var(--spacing-6);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-5);
 }
 
-/* ── status island ──────────────────────────────────────────────── */
-
-.island {
-  position: fixed;
-  top: 20px;
-  right: 24px;
-  z-index: 40;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  background: #0c0c0c;
-  color: var(--color-text-primary);
-  box-shadow:
-    0 18px 40px rgba(0, 0, 0, 0.55),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
-  transition:
-    width var(--duration-medium) var(--ease-standard),
-    height var(--duration-medium) var(--ease-standard),
-    border-radius var(--duration-medium) var(--ease-standard);
-  will-change: width, height;
-}
-
-.island[data-wide] {
-  border-radius: var(--radius-container);
-}
-
-.island-content {
+/* Recorder notices float over the bottom of the content and only exist while
+   there is something to say. */
+.recorder-status {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: max-content;
-  max-width: min(420px, calc(100vw - var(--vice-nav-w) - 64px));
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 0 18px;
-  min-height: 44px;
-  animation: island-in var(--duration-medium) var(--ease-standard);
+  left: 50%;
+  bottom: var(--spacing-4);
+  z-index: 30;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 2 * var(--spacing-6)));
+  pointer-events: none;
 }
 
-.island[data-wide] .island-content {
-  padding: 12px 20px;
-  gap: 13px;
-}
-
-@keyframes island-in {
-  from {
-    opacity: 0;
-    transform: scale(0.86);
-    filter: blur(5px);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0);
-  }
-}
-
-.island-text {
+.recorder-notice {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--spacing-1);
+  padding: 10px 18px;
+  border-radius: var(--radius-full);
+  background: var(--vice-surface-high);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+.recorder-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
   min-width: 0;
-}
-
-.island-title {
-  font-size: 13.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.island-detail {
-  font-size: 11.5px;
-  color: var(--color-text-disabled);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
-.island[data-wide] .island-title {
-  font-size: 14px;
-  font-weight: 600;
+.recorder-line strong {
+  color: var(--color-text-primary);
+  font-weight: 650;
 }
 
-/* The island is its own dark surface regardless of accent, so a detail line
-   sitting next to a coloured glyph keeps its contrast in every theme. */
-.island-dot {
-  width: 8px;
-  height: 8px;
+.recorder-line strong + span {
+  margin-left: var(--spacing-2);
+}
+
+.recorder-status svg,
+.recorder-mark,
+.saving-spinner {
   flex: none;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
 }
 
-.island-dot[data-idle] {
-  background: var(--color-text-disabled);
-}
-
-.island-dot[data-live] {
+.recorder-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
   background: var(--color-error);
-  animation: island-breathe 1.8s ease-in-out infinite;
 }
 
-@keyframes island-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.82);
-  }
+.recorder-line[data-tone='accent'] svg {
+  color: var(--color-accent);
 }
 
-.island-spinner {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  border-radius: var(--radius-full);
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  border-top-color: var(--color-accent);
-  animation: island-spin 0.7s linear infinite;
-}
-
-@keyframes island-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.island-badge {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-full);
-  background: var(--color-accent);
-  color: var(--color-on-accent);
-  animation: island-pop 420ms var(--ease-standard);
-}
-
-@keyframes island-pop {
-  0% {
-    transform: scale(0);
-  }
-  60% {
-    transform: scale(1.2);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.island-glyph {
-  flex: none;
-  display: grid;
-  place-items: center;
+.recorder-line[data-tone='error'] :is(svg, strong) {
   color: var(--color-error);
 }
 
-.island[data-tone='error'] {
-  box-shadow:
-    0 18px 40px rgba(0, 0, 0, 0.55),
-    inset 0 0 0 1px var(--color-error);
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.perf-low) .recorder-notice {
+    animation: notice-in var(--duration-medium) var(--vice-ease-spring) both;
+  }
+
+  :root:not(.perf-low) .recorder-notice[data-closing] {
+    animation: notice-out 240ms var(--ease-standard) both;
+  }
+}
+
+@keyframes notice-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+}
+
+@keyframes notice-out {
+  to { opacity: 0; transform: translateY(16px) scale(0.96); }
+}
+
+.saving-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--color-accent);
+  border-right-color: transparent;
+  border-radius: var(--radius-full);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.perf-low) .saving-spinner {
+    animation: saving-spin 800ms linear infinite;
+  }
+}
+
+@keyframes saving-spin {
+  to { transform: rotate(1turn); }
 }
 
 /* ── banners ────────────────────────────────────────────────────── */
@@ -544,12 +483,11 @@
   border: none;
   border-radius: var(--radius-full);
   background: var(--control);
-  color: var(--color-text-secondary);
+  color: var(--on-control);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: var(--shadow-low);
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard),

@@ -101,7 +101,12 @@ Or download `Vice.flatpak` from the [latest release](https://github.com/splitsho
 
 The first time Vice opens, it asks to install gpu-screen-recorder, which is what records your screen. One click installs it from Flathub. The first recording then asks for your password once, so gpu-screen-recorder can set up its screen capture helper. On a Steam Deck, open Vice in Desktop Mode the first time so that prompt can appear.
 
-Hotkeys read the keyboard directly, so your user has to be in the `input` group: run `sudo usermod -aG input $USER` and reboot. On a Steam Deck, set a password with `passwd` in Desktop Mode first.
+Hotkeys read the keyboard directly, so your user has to be in the `input` group: run `sudo usermod -aG input $USER` and reboot. On a Steam Deck, set a password with `passwd` in Desktop Mode first. On Bazzite, use Bazzite Portal instead: Tweak System, Add input to your user groups. On other Fedora Atomic desktops `usermod` does nothing until the group is copied out of `/usr/lib/group`:
+
+```bash
+grep '^input:' /usr/lib/group | sudo tee -a /etc/group
+sudo usermod -aG input $USER
+```
 
 The Flatpak also works on any other distro with Flatpak installed.
 
@@ -161,7 +166,7 @@ The Flatpak also works on any other distro with Flatpak installed.
 | **F9** during a session | Drop a highlight at this moment |
 | **Click a thumbnail** | Open viewer · ← → next/prev · **H** new highlight · **Esc** close |
 | **Share** | Copy the public URL (pastes into Discord as a playable embed) |
-| **Right-click Share** | Copy the clip as a file sized for Discord: 20 MB, or 50 or 500 MB for Nitro (Settings → Sharing) |
+| **Right-click Share** | Copy the clip as a file sized for Discord: 20 MB, or 50 MB or 1 GB for Nitro (Settings → Sharing) |
 | **Trim** | Drag handles to crop a clip in place |
 
 Clips live in `~/Videos/Vice/`. Closing the window keeps the daemon recording; reopen from your launcher any time.
@@ -328,9 +333,9 @@ It prints a few lines to add to `~/.config/matugen/config.toml`. Run matugen as 
 
 **App launcher icon does nothing.** Check `~/.local/share/vice/vice-app.log`. Most common cause: `gpu-screen-recorder` is missing from PATH. If the log mentions `autoaudiosink not found`, install your distro's GStreamer base/good plugin packages.
 
-**Hotkey not firing.** Add yourself to the `input` group:
+**Hotkey not firing.** Add yourself to the `input` group, then restart your computer (logging out is not always enough). Bazzite and Fedora Atomic need an extra step, see [Steam Deck, Bazzite, Fedora Atomic](#steam-deck-bazzite-fedora-atomic-flatpak-beta).
 ```bash
-sudo usermod -aG input $USER && newgrp input
+sudo usermod -aG input $USER
 ```
 
 **Hotkey stopped after unplugging the keyboard.** Fixed in v1.2.0; Vice reattaches within a few seconds of replugging. Update if you're on an older version.
@@ -451,6 +456,10 @@ Vice is better because these people sent patches:
 - [@milan483](https://github.com/milan483), for the Indonesian translation, freeing the window's memory on close, and keeping a session's game
 - [@Cryptorial0](https://github.com/Cryptorial0), for voice clipping
 - [@LeonnJD](https://github.com/LeonnJD), for the Futuristic sound pack
+- [@Kladki](https://github.com/Kladki), for detecting Roblox through Sober
+- [@PedroFlores199](https://github.com/PedroFlores199), for the Spanish translation
+- [@RealTalfa](https://github.com/RealTalfa), for starting the Turkish translation
+- [@grzekoszzz](https://github.com/grzekoszzz), for starting the Polish translation
 
 And to everyone who has opened an issue with a log attached: that is most of how the hard bugs get found.
 

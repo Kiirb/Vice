@@ -15,6 +15,16 @@ export interface ReleaseNotes {
 }
 
 export const WHATS_NEW: Record<string, ReleaseNotes> = {
+  '2.21.1': {
+    items: ['home', 'settings', 'notices', 'share'],
+  },
+  '2.21.0': {
+    items: ['home', 'settings', 'statusBar', 'share'],
+  },
+  '2.20.0': {
+    items: ['languages', 'nitro'],
+    thanks: ['PedroFlores199', 'RealTalfa', 'grzekoszzz'],
+  },
   '2.19.0': {
     items: ['soundTest', 'voiceLength', 'discordSize', 'newLink'],
   },

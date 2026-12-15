@@ -15,6 +15,7 @@ import './styles/editor.css';
 
 import {initLocale, subscribeLocale, t} from './lib/i18n';
 import {setNativeTrayLabels} from './lib/env';
+import {applyEffects, isEffectsMode} from './lib/effects';
 import {api} from './lib/api';
 import {accentVars, resolveAccent} from './theme/viceTheme';
 import {StoreProvider, useStore, useViewer} from './state/store';
@@ -36,7 +37,7 @@ function App() {
   const {state} = useStore();
   const {accent, customAccent, matugen, ready, view} = state;
   const {canManage} = useViewer();
-  // One resolve per render, shared by the theme, the ambient wash and the
+  // One resolve per render, shared by the theme, the background and the
   // custom properties, so a custom accent cannot be derived three times.
   const {ramp, theme} = resolveAccent(accent, customAccent, matugen);
 
@@ -51,9 +52,9 @@ function App() {
       console.debug('Saving the matugen colours failed', err);
     }
     if (canManage && state.config?.sharing?.embed_color !== ramp.base) {
-      void api.saveConfig({sharing: {embed_color: ramp.base}}).catch(err =>
-        console.debug('Saving the embed colour failed', err),
-      );
+      void api
+        .saveConfig({sharing: {embed_color: ramp.base}})
+        .catch((err) => console.debug('Saving the embed colour failed', err));
     }
   }, [accent, matugen, ramp.bg, ramp.base, state.config?.sharing?.embed_color, canManage]);
   const [, retranslate] = useState(0);
@@ -61,7 +62,7 @@ function App() {
   useEffect(() => {
     syncNativeTrayLabels();
     return subscribeLocale(() => {
-      retranslate(n => n + 1);
+      retranslate((n) => n + 1);
       syncNativeTrayLabels();
     });
   }, []);
@@ -94,9 +95,9 @@ function App() {
       <PlaybackProvider>
         <div className="vice-app" style={accentVars(ramp)}>
           <OverlayRoot>
-          <AppFrame>
-            <Screen view={canManage || !OWNER_VIEWS.has(view) ? view : 'clips'} />
-          </AppFrame>
+            <AppFrame>
+              <Screen view={canManage || !OWNER_VIEWS.has(view) ? view : 'clips'} />
+            </AppFrame>
           </OverlayRoot>
         </div>
       </PlaybackProvider>
@@ -118,6 +119,18 @@ function Screen({view}: {view: string}) {
 
 // Before the first render, so no screen paints in English and then switches.
 initLocale();
+
+// The first Home animation needs the same effects setting as subsequent visits.
+document.documentElement.dataset.motion = 'pending';
+void api
+  .getAppState()
+  .then((state) => {
+    applyEffects(isEffectsMode(state.effects_mode) ? state.effects_mode : 'auto');
+  })
+  .catch(() => applyEffects('auto'))
+  .finally(() => {
+    delete document.documentElement.dataset.motion;
+  });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
